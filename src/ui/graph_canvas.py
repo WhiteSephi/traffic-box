@@ -390,12 +390,14 @@ class SplitTrafficGraphWidget(QWidget):
                     seg_area.lineTo(pts[-1].x(), rect.bottom())
                     seg_area.closeSubpath()
                     painter.fillPath(seg_area, grad)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
                     painter.setPen(ping_pen)
                     painter.drawPath(seg_line)
                 else:
                     painter.setBrush(ping_col)
                     painter.setPen(Qt.PenStyle.NoPen)
                     painter.drawEllipse(pts[0], 1.6, 1.6)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
 
             for idx, val in enumerate(ping_series):
                 is_lost = idx < len(self._ping_loss_history) and self._ping_loss_history[idx]
@@ -442,6 +444,7 @@ class SplitTrafficGraphWidget(QWidget):
                     last_jitter_y = y
 
             jitter_pen = QPen(jitter_col, 1.2, Qt.PenStyle.SolidLine)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(jitter_pen)
             painter.drawPath(jitter_line)
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import ipaddress
+import logging
 import math
 import socket
 import threading
@@ -22,6 +24,8 @@ from src.api.net_health import (
     measure_uncached_dns,
 )
 from src.api.upnp_client import detect_default_gateway
+
+logger = logging.getLogger("trafficbox.health")
 
 
 @dataclass(frozen=True)
@@ -475,13 +479,14 @@ class HealthEvaluator:
             )
 
         # 2. Offline / Zombie-WAN
+        any_https_ok = (ipv4_alive is True) or (ipv6_alive is True)
         internet_quorum_failed = (
             (ipv4_total > 0 and ipv4_alive is False and ipv6_alive is not True)
             or (ipv6_total > 0 and ipv6_alive is False and ipv4_alive is not True)
         )
         severe_wan_loss = wan_samples >= 10 and wan_loss_pct > self.WAN_LOSS_OFFLINE_PCT
 
-        if internet_quorum_failed or severe_wan_loss:
+        if internet_quorum_failed or (severe_wan_loss and not any_https_ok):
             is_zombie = box_reachable and not is_local_fallback and wan_connected
             if is_zombie:
                 if captive_portal_detected:
@@ -514,7 +519,6 @@ class HealthEvaluator:
             )
 
         # 3. Local DNS Error (HTTPS reachable via cached/direct IP, uncached DNS broken)
-        any_https_ok = (ipv4_alive is True) or (ipv6_alive is True)
         if dns_enabled and any_https_ok and dns_ok is False:
             err_label = _format_dns_error(dns_error)
             dns_target = dns_ip or "System-DNS"
@@ -538,7 +542,7 @@ class HealthEvaluator:
                 tags.append("Nur IPv4")
                 reasons.append("IPv6 gestört (nur IPv4)")
 
-        if wan_samples >= 10 and wan_loss_count >= self.WAN_LOSS_DEGRADED_MIN_DROPS and wan_loss_pct <= self.WAN_LOSS_OFFLINE_PCT:
+        if wan_samples >= 10 and wan_loss_count >= self.WAN_LOSS_DEGRADED_MIN_DROPS:
             tags.append(f"Verlust {wan_loss_pct:.0f}%")
             reasons.append(f"Paketverlust {wan_loss_pct:.0f} %")
 
@@ -572,13 +576,18 @@ class HealthEvaluator:
 
 
 def _default_resolve_host(host: str, family: int) -> str:
-    """Resolve host to an IPv4 or IPv6 address string, or empty string on failure."""
+    """Resolve host to a globally routable IPv4/IPv6 address, or empty string on failure/sinkhole."""
     try:
         infos = socket.getaddrinfo(host, 443, family, socket.SOCK_STREAM)
         for info in infos:
             sockaddr = info[4]
             if sockaddr and isinstance(sockaddr[0], str):
-                return sockaddr[0].split("%")[0]
+                ip_str = sockaddr[0].split("%")[0]
+                try:
+                    if ipaddress.ip_address(ip_str).is_global:
+                        return ip_str
+                except ValueError:
+                    continue
     except OSError:
         pass
     return ""
@@ -667,6 +676,7 @@ class InternetHealthMonitor:
         self._dns_error: str = ""
 
         self._last_snapshot = InternetHealthSnapshot()
+        self._last_logged_status: HealthStatus = HealthStatus.UNKNOWN
 
     def configure(
         self,
@@ -728,6 +738,7 @@ class InternetHealthMonitor:
 
             snapshot = self._build_snapshot_locked(advance_hysteresis=False)
             self._last_snapshot = snapshot
+            self._log_status_transition_locked(snapshot)
 
             if not self._stop_event.is_set() and not self._in_flight:
                 elapsed = now - self._last_probe_ts
@@ -903,7 +914,16 @@ class InternetHealthMonitor:
         v6_total = 0
         captive_portal = False
 
-        for family, _sni, _is_direct, res in canary_results:
+        for family, sni_host, _is_direct, res in canary_results:
+            if not res.ok:
+                fam_label = "IPv6" if family == socket.AF_INET6 else "IPv4"
+                logger.debug(
+                    "HTTPS canary failed: host=%s family=%s error=%s status=%s",
+                    sni_host,
+                    fam_label,
+                    res.error or "unknown",
+                    res.status_code,
+                )
             if res.error == "captive_portal":
                 captive_portal = True
             if family == socket.AF_INET:
@@ -975,7 +995,46 @@ class InternetHealthMonitor:
 
             snapshot = self._build_snapshot_locked(advance_hysteresis=True)
             self._last_snapshot = snapshot
+            self._log_status_transition_locked(snapshot)
             return snapshot
+
+    def _log_status_transition_locked(self, snapshot: InternetHealthSnapshot) -> None:
+        """Log privacy-safe health status transitions; caller must hold self._lock."""
+        new_status = snapshot.status
+        if new_status == HealthStatus.UNKNOWN or new_status == self._last_logged_status:
+            return
+
+        prev_status = self._last_logged_status
+        self._last_logged_status = new_status
+
+        if snapshot.dns_ok is None:
+            dns_state = "off"
+        elif snapshot.dns_ok:
+            dns_state = "ok"
+        else:
+            dns_state = snapshot.dns_error or "error"
+
+        v4_ok, v4_tot = snapshot.ipv4_quorum
+        v6_ok, v6_tot = snapshot.ipv6_quorum
+        msg = "Health status: %s -> %s (%s) | IPv4=%d/%d IPv6=%d/%d | WAN-Loss=%.0f%% | DNS=%s"
+        args = (
+            prev_status.value,
+            new_status.value,
+            snapshot.reason or snapshot.short_tag,
+            v4_ok,
+            v4_tot,
+            v6_ok,
+            v6_tot,
+            snapshot.wan_loss_pct,
+            dns_state,
+        )
+        if new_status == HealthStatus.STABLE:
+            if prev_status == HealthStatus.UNKNOWN:
+                logger.debug(msg, *args)
+            else:
+                logger.info(msg, *args)
+        else:
+            logger.warning(msg, *args)
 
     def _build_snapshot_locked(self, *, advance_hysteresis: bool) -> InternetHealthSnapshot:
         """Assemble snapshot from current state; caller must hold self._lock."""

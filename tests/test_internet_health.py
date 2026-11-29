@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import socket
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from src.api.internet_health import (
     BaselineTracker,
     HealthStatus,
     InternetHealthMonitor,
     SlidingWindowTracker,
+    _default_resolve_host,
 )
 from src.api.models import TrafficSample
 from src.api.net_health import DnsQueryResult, HttpsCanaryResult, set_shutting_down
@@ -384,6 +386,72 @@ class TestInternetHealthStates(unittest.TestCase):
         mon.run_probe_cycle()
         snap = mon.run_probe_cycle()
         self.assertEqual(snap.status, HealthStatus.STABLE)
+
+    def test_high_ping_loss_with_healthy_https_reports_degraded_not_offline(self) -> None:
+        """High ping loss (> 20%) with working HTTPS canaries must classify as DEGRADED, not ZOMBIE_WAN/OFFLINE."""
+        mon = self._make_monitor()
+        mon.run_probe_cycle()
+
+        # 3 successful pings + 7 timeouts = 70% WAN loss
+        for _ in range(3):
+            mon._wan_window.record(25.0)
+        for _ in range(7):
+            mon._wan_window.record(None)
+
+        mon.run_probe_cycle()
+        snap = mon.run_probe_cycle()
+        self.assertEqual(snap.status, HealthStatus.DEGRADED)
+        self.assertEqual(snap.short_tag, "Verlust 70%")
+        self.assertIn("Paketverlust 70 %", snap.reason)
+
+    def test_high_ping_loss_with_failed_https_reports_zombie_wan(self) -> None:
+        """High ping loss combined with failed HTTPS canaries still classifies as ZOMBIE_WAN."""
+        mon = self._make_monitor(canary_fn=_fail_canary)
+        for _ in range(10):
+            mon._wan_window.record(None)
+
+        snap = mon.run_probe_cycle()
+        self.assertEqual(snap.status, HealthStatus.ZOMBIE_WAN)
+        self.assertEqual(snap.short_tag, "Kein Internet")
+
+    def test_default_resolve_host_rejects_sinkhole_and_loopback_ips(self) -> None:
+        """_default_resolve_host ignores 0.0.0.0 / 127.0.0.1 DNS sinkholes and returns only global IPs."""
+        fake_sinkhole = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("0.0.0.0", 443)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+        ]
+        with patch("src.api.internet_health.socket.getaddrinfo", return_value=fake_sinkhole):
+            self.assertEqual(_default_resolve_host("cp.cloudflare.com", socket.AF_INET), "")
+
+        fake_mixed = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("0.0.0.0", 443)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443)),
+        ]
+        with patch("src.api.internet_health.socket.getaddrinfo", return_value=fake_mixed):
+            self.assertEqual(_default_resolve_host("cp.cloudflare.com", socket.AF_INET), "1.1.1.1")
+
+    def test_health_status_transitions_are_logged(self) -> None:
+        """Status transitions emit structured logs on trafficbox.health."""
+        state = {"down": False}
+
+        def dynamic_canary(connect_ip: str, server_hostname: str, **kwargs) -> HttpsCanaryResult:
+            return _fail_canary(connect_ip, server_hostname) if state["down"] else _ok_canary(connect_ip, server_hostname)
+
+        mon = self._make_monitor(canary_fn=dynamic_canary)
+        with self.assertLogs("trafficbox.health", level=logging.DEBUG) as cm:
+            mon.run_probe_cycle()
+            state["down"] = True
+            mon.run_probe_cycle()
+            mon.run_probe_cycle()
+            state["down"] = False
+            mon.run_probe_cycle()
+            mon.run_probe_cycle()
+
+        joined = "\n".join(cm.output)
+        self.assertIn("Health status: unknown -> stable", joined)
+        self.assertIn("Health status: stable -> zombie_wan", joined)
+        self.assertIn("Health status: zombie_wan -> stable", joined)
+        self.assertIn("HTTPS canary failed:", joined)
 
 
 if __name__ == "__main__":
