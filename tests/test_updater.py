@@ -21,6 +21,7 @@ from src.updater import (
     WINDOWS_ASSET_NAME,
     UpdateError,
     UpdateInfo,
+    _clean_subprocess_env,
     _safe_extract_tar_gz,
     apply_linux_update,
     can_self_update,
@@ -226,6 +227,22 @@ class TestApplyUpdates(unittest.TestCase):
                 mode = (app_dir / "start_linux.sh").stat().st_mode
                 self.assertTrue(bool(mode & stat.S_IXUSR))
 
+    def test_clean_subprocess_env_strips_pyinstaller_vars(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "_PYI_ARCHIVE_FILE": "C:/temp/TrafficBox.exe",
+                "_MEIPASS2": "C:/temp/_MEI123",
+                "PYINSTALLER_RESET_ENVIRONMENT": "1",
+                "NORMAL_TEST_VAR": "keep-me",
+            },
+        ):
+            cleaned = _clean_subprocess_env()
+            self.assertNotIn("_PYI_ARCHIVE_FILE", cleaned)
+            self.assertNotIn("_MEIPASS2", cleaned)
+            self.assertNotIn("PYINSTALLER_RESET_ENVIRONMENT", cleaned)
+            self.assertEqual(cleaned.get("NORMAL_TEST_VAR"), "keep-me")
+
     def test_prepare_windows_update_creates_new_and_script(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -235,14 +252,19 @@ class TestApplyUpdates(unittest.TestCase):
             target_exe.write_bytes(b"old-exe")
 
             script_path = prepare_and_apply_windows_update(
-                dl_exe, target_exe, pid=999999, spawn=False
+                dl_exe, target_exe, pid=999999, parent_pid=888888, spawn=False
             )
             try:
+                self.assertEqual(script_path.suffix, ".ps1")
                 self.assertTrue(target_exe.with_name("TrafficBox.exe.new").is_file())
                 self.assertTrue(script_path.is_file())
-                script_text = script_path.read_text(encoding="utf-8")
+                raw_bytes = script_path.read_bytes()
+                self.assertTrue(raw_bytes.startswith(b"\xef\xbb\xbf"))
+                script_text = script_path.read_text(encoding="utf-8-sig")
                 self.assertIn("TrafficBox.exe.new", script_text)
                 self.assertIn("999999", script_text)
+                self.assertIn("888888", script_text)
+                self.assertIn("Start-Process", script_text)
             finally:
                 script_path.unlink(missing_ok=True)
 

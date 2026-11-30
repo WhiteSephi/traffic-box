@@ -339,64 +339,105 @@ def download_file(
         raise UpdateError(f"Download fehlgeschlagen: {exc}") from exc
 
 
+def _clean_subprocess_env() -> dict[str, str]:
+    """Return a clean copy of os.environ without PyInstaller onefile bootloader vars."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("_PYI_", "_MEIPASS", "PYINSTALLER_"))
+    }
+
+
 def prepare_and_apply_windows_update(
     downloaded_exe: Path,
     target_exe: Path,
     pid: int | None = None,
+    parent_pid: int | None = None,
     spawn: bool = True,
 ) -> Path:
-    """Stage *downloaded_exe* as .new and spawn a helper script to swap & restart."""
+    """Stage *downloaded_exe* as .new and spawn a hidden PowerShell helper to swap & restart."""
     if not downloaded_exe.is_file():
         raise UpdateError("Heruntergeladene Update-Datei wurde nicht gefunden.")
 
     current_pid = pid if pid is not None else os.getpid()
+    pids_to_wait: list[int] = [current_pid]
+    ppid = parent_pid
+    if ppid is None and pid is None and getattr(sys, "frozen", False):
+        ppid = os.getppid()
+    if ppid is not None and ppid > 0 and ppid != current_pid:
+        pids_to_wait.append(ppid)
+
     staged_new = target_exe.with_name(f"{target_exe.name}.new")
     backup_exe = target_exe.with_name(f"{target_exe.name}.bak")
     shutil.copy2(downloaded_exe, staged_new)
 
-    script_path = Path(tempfile.gettempdir()) / f"trafficbox_update_{current_pid}.cmd"
-    # Escape percent signs for batch context
-    target_str = str(target_exe).replace("%", "%%")
-    new_str = str(staged_new).replace("%", "%%")
-    bak_str = str(backup_exe).replace("%", "%%")
+    script_path = Path(tempfile.gettempdir()) / f"trafficbox_update_{current_pid}.ps1"
 
+    def _ps_quote(val: Path | str) -> str:
+        return "'" + str(val).replace("'", "''") + "'"
+
+    pids_literal = ", ".join(str(p) for p in pids_to_wait)
     script_content = (
-        "@echo off\r\n"
-        "setlocal enableextensions\r\n"
-        f'set "TARGET={target_str}"\r\n'
-        f'set "NEW={new_str}"\r\n'
-        f'set "BAK={bak_str}"\r\n'
-        "set /a TRIES=0\r\n"
-        ":wait_loop\r\n"
-        f'tasklist /FI "PID eq {current_pid}" 2>nul | find "{current_pid}" >nul\r\n'
-        "if not errorlevel 1 (\r\n"
-        "  set /a TRIES+=1\r\n"
-        "  if %TRIES% GEQ 20 goto do_replace\r\n"
-        "  ping -n 2 127.0.0.1 >nul\r\n"
-        "  goto wait_loop\r\n"
-        ")\r\n"
-        ":do_replace\r\n"
-        'if exist "%BAK%" del /f /q "%BAK%" >nul 2>&1\r\n'
-        'if exist "%TARGET%" move /y "%TARGET%" "%BAK%" >nul 2>&1\r\n'
-        'move /y "%NEW%" "%TARGET%" >nul 2>&1\r\n'
-        "if errorlevel 1 (\r\n"
-        '  if exist "%BAK%" move /y "%BAK%" "%TARGET%" >nul 2>&1\r\n'
-        "  goto cleanup\r\n"
-        ")\r\n"
-        'if exist "%BAK%" del /f /q "%BAK%" >nul 2>&1\r\n'
-        'start "" "%TARGET%"\r\n'
-        ":cleanup\r\n"
-        'del /f /q "%~f0" >nul 2>&1\r\n'
+        "$ErrorActionPreference = 'SilentlyContinue'\n"
+        f"$target = {_ps_quote(target_exe)}\n"
+        f"$new = {_ps_quote(staged_new)}\n"
+        f"$bak = {_ps_quote(backup_exe)}\n"
+        f"$workDir = {_ps_quote(target_exe.parent)}\n"
+        f"$pids = @({pids_literal})\n"
+        "\n"
+        "# Wait until both the Python child and PyInstaller bootloader parent have exited\n"
+        "for ($i = 0; $i -lt 40; $i++) {\n"
+        "    $alive = $false\n"
+        "    foreach ($p in $pids) {\n"
+        "        if (Get-Process -Id $p -ErrorAction SilentlyContinue) { $alive = $true; break }\n"
+        "    }\n"
+        "    if (-not $alive) { break }\n"
+        "    Start-Sleep -Milliseconds 250\n"
+        "}\n"
+        "\n"
+        "$replaced = $false\n"
+        "for ($r = 0; $r -lt 30; $r++) {\n"
+        "    try {\n"
+        "        if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction Stop }\n"
+        "        if (Test-Path -LiteralPath $target) { Move-Item -LiteralPath $target -Destination $bak -Force -ErrorAction Stop }\n"
+        "        Move-Item -LiteralPath $new -Destination $target -Force -ErrorAction Stop\n"
+        "        $replaced = $true\n"
+        "        break\n"
+        "    } catch {\n"
+        "        if ((-not (Test-Path -LiteralPath $target)) -and (Test-Path -LiteralPath $bak)) {\n"
+        "            Move-Item -LiteralPath $bak -Destination $target -Force -ErrorAction SilentlyContinue\n"
+        "        }\n"
+        "        Start-Sleep -Milliseconds 300\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "if ($replaced) {\n"
+        "    if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }\n"
+        "    Start-Process -FilePath $target -WorkingDirectory $workDir\n"
+        "}\n"
+        "\n"
+        "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n"
     )
-    script_path.write_text(script_content, encoding="utf-8")
+    script_path.write_text(script_content, encoding="utf-8-sig")
 
     if spawn:
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
-            subprocess, "DETACHED_PROCESS", 0
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
         )
         subprocess.Popen(
-            ["cmd.exe", "/c", str(script_path)],
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(script_path),
+            ],
             creationflags=creation_flags,
+            env=_clean_subprocess_env(),
             close_fds=True,
         )
 
@@ -484,6 +525,7 @@ def apply_linux_update(
         subprocess.Popen(
             cmd,
             cwd=str(app_dir),
+            env=_clean_subprocess_env(),
             start_new_session=True,
             close_fds=True,
         )

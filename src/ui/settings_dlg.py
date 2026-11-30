@@ -1623,8 +1623,7 @@ class SettingsDialog(QDialog):
         can_update, reason = can_self_update()
         if can_update and info.asset_url and info.checksums_url:
             self.lbl_update_status.setText(
-                f"Neue Version v{info.latest_version} verfügbar! "
-                f"(SHA256-verifiziertes Update für {info.asset_name} bereit.)"
+                f"Neue Version v{info.latest_version} verfügbar!"
             )
             self.lbl_update_status.setStyleSheet("color: #00E5FF; font-weight: bold; font-size: 8.5pt;")
             self.btn_install_update.setVisible(True)
@@ -1652,15 +1651,17 @@ class SettingsDialog(QDialog):
         if self._update_thread is not None and self._update_thread.isRunning():
             return
 
-        reply = QMessageBox.question(
-            self,
-            "Update installieren",
-            f"TrafficBox v{info.latest_version} jetzt herunterladen, per SHA256 prüfen "
-            "und das Widget automatisch neu starten?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
+        confirm_box = QMessageBox(self)
+        confirm_box.setIcon(QMessageBox.Icon.Question)
+        confirm_box.setWindowTitle("Update installieren")
+        confirm_box.setText(
+            f"TrafficBox v{info.latest_version} jetzt herunterladen und das Widget automatisch neu starten?"
         )
-        if reply != QMessageBox.StandardButton.Yes:
+        btn_yes = confirm_box.addButton("Ja, aktualisieren", QMessageBox.ButtonRole.YesRole)
+        confirm_box.addButton("Abbrechen", QMessageBox.ButtonRole.NoRole)
+        confirm_box.setDefaultButton(btn_yes)
+        confirm_box.exec()
+        if confirm_box.clickedButton() is not btn_yes:
             return
 
         self.btn_check_update.setEnabled(False)
@@ -1708,7 +1709,7 @@ class SettingsDialog(QDialog):
         self.lbl_update_status.setStyleSheet("color: #00E676; font-weight: bold; font-size: 8.5pt;")
         self._save_geometry_to_config()
         self.config.save()
-        self.close()
+        self.hide()
         quit_cb = self._on_request_quit or QApplication.quit
         QTimer.singleShot(150, quit_cb)
 
