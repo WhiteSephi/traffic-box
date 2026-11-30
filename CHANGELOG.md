@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.1.3] - 2026-11-30
+### Fixed
+- **Einstellungen → Tab „Über“:**
+  - Redundanten Hinweistext im Bereich *Software-Update* entfernt; das Status-Label wird erst bei einer aktiven Update-Prüfung eingeblendet.
+
 ## [1.1.2] - 2026-11-30
 ### Fixed
 - **Windows-Self-Update & Dialog-Lokalisierung:**

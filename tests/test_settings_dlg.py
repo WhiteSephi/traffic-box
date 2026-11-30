@@ -260,6 +260,7 @@ class TestSettingsDialog(unittest.TestCase):
             self.assertTrue(hasattr(dlg, "lbl_update_status"))
             self.assertTrue(dlg.btn_check_update.isEnabled())
             self.assertFalse(dlg.btn_install_update.isVisible())
+            self.assertFalse(dlg.lbl_update_status.isVisible())
         finally:
             dlg.deleteLater()
 

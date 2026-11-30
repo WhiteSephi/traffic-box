@@ -976,10 +976,9 @@ class SettingsDialog(QDialog):
         update_btn_row.addStretch(1)
         update_layout.addLayout(update_btn_row)
 
-        self.lbl_update_status = QLabel(
-            "Prüfung erfolgt nur manuell auf Klick (GitHub Releases)."
-        )
+        self.lbl_update_status = QLabel("")
         self.lbl_update_status.setWordWrap(True)
+        self.lbl_update_status.setVisible(False)
         self.lbl_update_status.setStyleSheet("color: #8E9297; font-size: 8.5pt;")
         update_layout.addWidget(self.lbl_update_status)
 
@@ -1586,6 +1585,7 @@ class SettingsDialog(QDialog):
 
         self.btn_check_update.setEnabled(False)
         self.btn_install_update.setVisible(False)
+        self.lbl_update_status.setVisible(True)
         self.lbl_update_status.setText("Suche auf GitHub nach neuer Version...")
         self.lbl_update_status.setStyleSheet("color: #CCCCCC; font-size: 8.5pt;")
 
@@ -1610,6 +1610,7 @@ class SettingsDialog(QDialog):
 
     def _on_check_update_finished(self, info: UpdateInfo) -> None:
         self.btn_check_update.setEnabled(True)
+        self.lbl_update_status.setVisible(True)
         self._latest_update_info = info
 
         if not info.is_update_available:
@@ -1640,6 +1641,7 @@ class SettingsDialog(QDialog):
     def _on_check_update_failed(self, error_msg: str) -> None:
         self.btn_check_update.setEnabled(True)
         self.btn_install_update.setVisible(False)
+        self.lbl_update_status.setVisible(True)
         self.lbl_update_status.setText(f"✕ {error_msg}")
         self.lbl_update_status.setStyleSheet("color: #FF5252; font-size: 8.5pt;")
 
@@ -1666,6 +1668,7 @@ class SettingsDialog(QDialog):
 
         self.btn_check_update.setEnabled(False)
         self.btn_install_update.setEnabled(False)
+        self.lbl_update_status.setVisible(True)
         self.lbl_update_status.setText("Lade Prüfsummen herunter...")
         self.lbl_update_status.setStyleSheet("color: #00E5FF; font-size: 8.5pt;")
 
@@ -1705,6 +1708,7 @@ class SettingsDialog(QDialog):
             self.lbl_update_status.setText("Installiere Update und starte neu...")
 
     def _on_install_update_finished(self) -> None:
+        self.lbl_update_status.setVisible(True)
         self.lbl_update_status.setText("✓ Update bereit — TrafficBox startet neu...")
         self.lbl_update_status.setStyleSheet("color: #00E676; font-weight: bold; font-size: 8.5pt;")
         self._save_geometry_to_config()
@@ -1716,6 +1720,7 @@ class SettingsDialog(QDialog):
     def _on_install_update_failed(self, error_msg: str) -> None:
         self.btn_check_update.setEnabled(True)
         self.btn_install_update.setEnabled(True)
+        self.lbl_update_status.setVisible(True)
         self.lbl_update_status.setText(f"✕ {error_msg}")
         self.lbl_update_status.setStyleSheet("color: #FF5252; font-size: 8.5pt;")
         QMessageBox.warning(self, "Update fehlgeschlagen", error_msg)
