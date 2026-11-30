@@ -181,7 +181,7 @@ class AppConfig:
     enable_ping_graph: bool = True
     ping_endpoint: str = "1.1.1.1"
     enable_ping_history: bool = False
-    ping_history_retention_days: int = 730
+    ping_history_retention_days: int = 90
     show_wan_status_pill: bool = True
     enable_dns_monitor: bool = True
     enable_internet_health: bool = True
@@ -268,7 +268,7 @@ class AppConfig:
         try:
             ret_days = int(self.ping_history_retention_days)
         except (ValueError, TypeError):
-            ret_days = 730
+            ret_days = 90
         if ret_days == 0:
             self.ping_history_retention_days = 0
         else:

@@ -4,6 +4,14 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.2.2] - 2026-11-30
+### Changed
+- **Langzeitstatistik (`src/config.py`, `src/api/ping_history.py`, `src/ui/settings_dlg.py`):**
+  - Standard-Aufbewahrungsdauer der Ping- & Jitter-Langzeitstatistik von 2 Jahren (730 Tagen) auf **90 Tage** geändert (weiterhin umstellbar auf 1 Jahr, 2 Jahre oder Unbegrenzt).
+### Fixed
+- **Diagnose-Dialog → Tab „Langzeitstatistik“ (`src/ui/ping_history_view.py`):**
+  - KPI-Karten auf ein **2×2-Raster** umgestellt, Zeitraum-/Aktionsbuttons kompakter formatiert und `wordWrap` für den Datenbank-Pfad im Footer aktiviert, damit bei schmalen Fensterbreiten (480–540 px) nichts mehr rechts abgeschnitten wird.
+
 ## [1.2.1] - 2026-11-30
 ### Fixed
 - **Windows-Standalone-Binary (`TrafficBox.spec`):**

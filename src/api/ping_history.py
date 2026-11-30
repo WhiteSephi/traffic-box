@@ -211,7 +211,7 @@ class PingHistoryStore:
         db_path: Path | None = None,
         *,
         enabled: bool = False,
-        retention_days: int = 730,
+        retention_days: int = 90,
     ) -> None:
         self._db_path: Path = db_path or (get_config_dir() / "ping_history.db")
         self._enabled: bool = bool(enabled)
@@ -230,7 +230,7 @@ class PingHistoryStore:
         try:
             d = int(days)
         except (ValueError, TypeError):
-            return 730
+            return 90
         if d == 0:
             return 0
         return max(30, min(3650, d))

@@ -1515,7 +1515,7 @@ class SettingsDialog(QDialog):
         self.config.ping_endpoint = self.cmb_ping_endpoint.currentText().strip() or "1.1.1.1"
         self.config.enable_ping_history = self.chk_ping_history.isChecked()
         ret_data = self.cmb_ping_history_retention.currentData()
-        self.config.ping_history_retention_days = int(ret_data) if ret_data is not None else 730
+        self.config.ping_history_retention_days = int(ret_data) if ret_data is not None else 90
         self.config.show_wan_status_pill = self.chk_wan_pill.isChecked()
         self.config.enable_dns_monitor = self.chk_dns_pill.isChecked()
         self.config.enable_internet_health = self.chk_internet_health.isChecked()

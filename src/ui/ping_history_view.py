@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -147,8 +148,8 @@ class PingHistoryGraphWidget(QWidget):
         if not self._buckets:
             painter.setPen(QColor("#94A3B8"))
             painter.drawText(
-                QRectF(left_pad, top_pad, avail_w, avail_h),
-                Qt.AlignmentFlag.AlignCenter,
+                QRectF(left_pad + 6, top_pad, max(20.0, avail_w - 12), avail_h),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                 "Noch keine Messwerte im gewählten Zeitraum vorhanden.",
             )
             return
@@ -481,13 +482,13 @@ class PingHistoryTab(QWidget):
     """Long-term Ping & Jitter analytics tab embedded inside InternetHealthDialog."""
 
     _RANGE_OPTIONS: tuple[tuple[str, int | None], ...] = (
-        ("6 Std", 6),
-        ("24 Std", 24),
-        ("7 Tage", 24 * 7),
-        ("30 Tage", 24 * 30),
-        ("90 Tage", 24 * 90),
-        ("1 Jahr", 24 * 365),
-        ("Gesamt", None),
+        ("6h", 6),
+        ("24h", 24),
+        ("7T", 24 * 7),
+        ("30T", 24 * 30),
+        ("90T", 24 * 90),
+        ("1J", 24 * 365),
+        ("Alle", None),
     )
 
     def __init__(
@@ -517,15 +518,18 @@ class PingHistoryTab(QWidget):
         root.setSpacing(8)
 
         self.stack = QStackedWidget(self)
+        self.stack.setMinimumWidth(0)
         root.addWidget(self.stack, 1)
 
         # --- Page 0: Opt-In Card (when disabled & no DB exists yet) ---
         optin_page = QWidget()
+        optin_page.setMinimumWidth(0)
         optin_layout = QVBoxLayout(optin_page)
-        optin_layout.setContentsMargins(12, 18, 12, 12)
-        optin_layout.setSpacing(12)
+        optin_layout.setContentsMargins(8, 12, 8, 8)
+        optin_layout.setSpacing(10)
 
         card = QFrame()
+        card.setMinimumWidth(0)
         card.setStyleSheet(
             "QFrame { background-color: #1E2530; border: 1px solid #2D3748; "
             "border-left: 4px solid #00E5FF; border-radius: 6px; }"
@@ -535,6 +539,8 @@ class PingHistoryTab(QWidget):
         c_lay.setSpacing(8)
 
         lbl_title = QLabel("Langzeitstatistik für Ping & Jitter ist noch nicht aktiviert")
+        lbl_title.setWordWrap(True)
+        lbl_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lbl_title.setStyleSheet("font-size: 10.5pt; font-weight: bold; color: #F8FAFC; border: none;")
 
         db_path_str = str(self.store.db_path) if self.store is not None else "Konfig-Ordner/ping_history.db"
@@ -545,10 +551,11 @@ class PingHistoryTab(QWidget):
             f"• <b>Speicherort:</b> <code>{db_path_str}</code>"
         )
         lbl_desc.setWordWrap(True)
+        lbl_desc.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lbl_desc.setTextFormat(Qt.TextFormat.RichText)
         lbl_desc.setStyleSheet("color: #CBD5E1; font-size: 8.6pt; border: none;")
 
-        self.btn_enable_now = QPushButton("Langzeitmessung jetzt aktivieren")
+        self.btn_enable_now = QPushButton("Langzeitmessung aktivieren")
         self.btn_enable_now.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_enable_now.clicked.connect(self._enable_recording_now)
 
@@ -565,18 +572,22 @@ class PingHistoryTab(QWidget):
 
         # --- Page 1: Active / Existing DB View ---
         main_page = QWidget()
+        main_page.setMinimumWidth(0)
         main_lay = QVBoxLayout(main_page)
         main_lay.setContentsMargins(0, 0, 0, 0)
         main_lay.setSpacing(8)
 
         # Paused Banner (shown when DB exists, but recording is currently paused)
         self.paused_banner = QFrame()
+        self.paused_banner.setMinimumWidth(0)
         self.paused_banner.setStyleSheet(
             "QFrame { background-color: #2A2216; border: 1px solid #92400E; border-radius: 5px; }"
         )
         pb_lay = QHBoxLayout(self.paused_banner)
         pb_lay.setContentsMargins(10, 6, 10, 6)
-        lbl_paused = QLabel("Aufzeichnung aktuell pausiert – bestehende Daten bleiben erhalten.")
+        lbl_paused = QLabel("Aufzeichnung pausiert – bestehende Daten bleiben erhalten.")
+        lbl_paused.setWordWrap(True)
+        lbl_paused.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lbl_paused.setStyleSheet("color: #FCD34D; font-size: 8.4pt; border: none;")
         self.btn_resume = QPushButton("Fortsetzen")
         self.btn_resume.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -588,7 +599,7 @@ class PingHistoryTab(QWidget):
 
         # Range & Filter Toolbar
         tb_row = QHBoxLayout()
-        tb_row.setSpacing(4)
+        tb_row.setSpacing(3)
         self._range_group = QButtonGroup(self)
         self._range_group.setExclusive(True)
         self._range_buttons: dict[int | None, QPushButton] = {}
@@ -598,7 +609,7 @@ class PingHistoryTab(QWidget):
             btn.setChecked(hours == self._selected_hours)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(
-                "QPushButton { padding: 4px 8px; font-size: 8.2pt; }"
+                "QPushButton { padding: 3px 6px; min-width: 0px; font-size: 8pt; }"
                 "QPushButton:checked { background-color: #0E7490; border-color: #22D3EE; color: #FFFFFF; font-weight: bold; }"
             )
             self._range_group.addButton(btn, idx)
@@ -609,10 +620,10 @@ class PingHistoryTab(QWidget):
         main_lay.addLayout(tb_row)
 
         filter_row = QHBoxLayout()
-        filter_row.setSpacing(8)
-        self.chk_idle_only = QCheckBox("Nur Ruhelast (< 40 % Auslastung)")
+        filter_row.setSpacing(6)
+        self.chk_idle_only = QCheckBox("Nur Ruhelast")
         self.chk_idle_only.setToolTip(
-            "Filtert Zeiten mit hoher Leitungsauslastung aus, um Bufferbloat von echten Leitungsänderungen zu trennen."
+            "Nur Ruhelast (< 40 % Auslastung): filtert Zeiten mit hoher Leitungsauslastung aus, um Bufferbloat von echten Leitungsänderungen zu trennen."
         )
         self.chk_idle_only.toggled.connect(lambda _chk: self.refresh_data())
 
@@ -623,10 +634,13 @@ class PingHistoryTab(QWidget):
 
         self.btn_export_csv = QPushButton("CSV-Export")
         self.btn_export_csv.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_export_csv.setStyleSheet("QPushButton { padding: 3px 8px; font-size: 8.2pt; }")
         self.btn_export_csv.clicked.connect(self._on_export_csv)
 
-        self.btn_delete_db = QPushButton("Daten löschen")
+        self.btn_delete_db = QPushButton("Löschen")
+        self.btn_delete_db.setToolTip("Gespeicherte Langzeitdaten unwiderruflich löschen.")
         self.btn_delete_db.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_delete_db.setStyleSheet("QPushButton { padding: 3px 8px; font-size: 8.2pt; }")
         self.btn_delete_db.clicked.connect(self._on_delete_db)
 
         filter_row.addWidget(self.chk_idle_only)
@@ -636,13 +650,15 @@ class PingHistoryTab(QWidget):
         filter_row.addWidget(self.btn_delete_db)
         main_lay.addLayout(filter_row)
 
-        # 4 KPI Cards
+        # 4 KPI Cards (2x2 grid so narrow dialog widths never clip horizontally)
         kpi_grid = QGridLayout()
         kpi_grid.setSpacing(6)
-        self._kpi_ping_val, self._kpi_ping_sub = self._make_kpi_card(kpi_grid, 0, "Median Ping")
-        self._kpi_p95_val, self._kpi_p95_sub = self._make_kpi_card(kpi_grid, 1, "Ping p95 (Spitzen)")
-        self._kpi_jit_val, self._kpi_jit_sub = self._make_kpi_card(kpi_grid, 2, "Ø Jitter")
-        self._kpi_loss_val, self._kpi_loss_sub = self._make_kpi_card(kpi_grid, 3, "Paketverlust")
+        kpi_grid.setColumnStretch(0, 1)
+        kpi_grid.setColumnStretch(1, 1)
+        self._kpi_ping_val, self._kpi_ping_sub = self._make_kpi_card(kpi_grid, 0, 0, "Median Ping")
+        self._kpi_p95_val, self._kpi_p95_sub = self._make_kpi_card(kpi_grid, 0, 1, "Ping p95 (Spitzen)")
+        self._kpi_jit_val, self._kpi_jit_sub = self._make_kpi_card(kpi_grid, 1, 0, "Ø Jitter")
+        self._kpi_loss_val, self._kpi_loss_sub = self._make_kpi_card(kpi_grid, 1, 1, "Paketverlust")
         main_lay.addLayout(kpi_grid)
 
         # Main Dual Chart
@@ -651,6 +667,7 @@ class PingHistoryTab(QWidget):
 
         # Hourly Profile Header + Widget
         lbl_profile = QLabel("Tageszeit-Profil (00–23 Uhr, lokaler Median-Ping)")
+        lbl_profile.setWordWrap(True)
         lbl_profile.setStyleSheet("color: #94A3B8; font-size: 8.2pt; font-weight: bold;")
         main_lay.addWidget(lbl_profile)
 
@@ -658,14 +675,18 @@ class PingHistoryTab(QWidget):
         main_lay.addWidget(self.hourly_widget)
 
         self.lbl_footer_meta = QLabel("")
+        self.lbl_footer_meta.setWordWrap(True)
+        self.lbl_footer_meta.setMinimumWidth(0)
+        self.lbl_footer_meta.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_footer_meta.setStyleSheet("color: #64748B; font-size: 7.8pt;")
         main_lay.addWidget(self.lbl_footer_meta)
 
         self.stack.addWidget(main_page)
 
     @staticmethod
-    def _make_kpi_card(grid: QGridLayout, col: int, title: str) -> tuple[QLabel, QLabel]:
+    def _make_kpi_card(grid: QGridLayout, row: int, col: int, title: str) -> tuple[QLabel, QLabel]:
         frame = QFrame()
+        frame.setMinimumWidth(0)
         frame.setStyleSheet(
             "QFrame { background-color: #1E2530; border: 1px solid #2D3748; border-radius: 5px; }"
         )
@@ -674,15 +695,17 @@ class PingHistoryTab(QWidget):
         lay.setSpacing(2)
 
         lbl_t = QLabel(title)
+        lbl_t.setWordWrap(True)
         lbl_t.setStyleSheet("color: #94A3B8; font-size: 7.8pt; border: none;")
         lbl_v = QLabel("–")
         lbl_v.setStyleSheet("color: #F8FAFC; font-size: 11pt; font-weight: bold; border: none;")
         lbl_s = QLabel(" ")
+        lbl_s.setWordWrap(True)
         lbl_s.setStyleSheet("color: #94A3B8; font-size: 7.6pt; border: none;")
         lay.addWidget(lbl_t)
         lay.addWidget(lbl_v)
         lay.addWidget(lbl_s)
-        grid.addWidget(frame, 0, col)
+        grid.addWidget(frame, row, col)
         return lbl_v, lbl_s
 
     def set_active(self, active: bool) -> None:

@@ -65,6 +65,7 @@ class TestPingHistoryView(unittest.TestCase):
 
                     self.assertEqual(dlg.tabs.currentIndex(), InternetHealthDialog.TAB_HISTORY)
                     self.assertEqual(dlg.history_tab.stack.currentIndex(), 1)
+                    self.assertLessEqual(dlg.history_tab.minimumSizeHint().width(), 460)
                     self.assertIn("12,0 ms", dlg.history_tab._kpi_ping_val.text())
                     self.assertIn("50,00 %", dlg.history_tab._kpi_loss_val.text())
 
