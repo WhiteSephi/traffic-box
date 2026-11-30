@@ -12,8 +12,9 @@ from src.api.internet_health import InternetHealthMonitor
 from src.api.local_traffic import LocalTrafficMonitor
 from src.api.models import OnlineCounterStats, TrafficSample
 from src.api.net_health import NetworkHealthMonitor, set_shutting_down
+from src.api.ping_history import PingHistoryStore
 from src.api.upnp_client import FritzUpnpClient
-from src.config import AppConfig
+from src.config import AppConfig, get_config_dir
 
 logger = logging.getLogger("trafficbox.worker")
 
@@ -43,6 +44,11 @@ class PollingWorker(QObject):
             enable_dns_monitor=self.config.enable_dns_monitor,
         )
         self.local_traffic = LocalTrafficMonitor()
+        self.ping_history = PingHistoryStore(
+            db_path=get_config_dir() / "ping_history.db",
+            enabled=self.config.enable_ping_history,
+            retention_days=self.config.ping_history_retention_days,
+        )
         self._cached_counters = OnlineCounterStats()
         self._counter_tick: int = 0
         self._last_upnp_probe_ts: float = 0.0
@@ -57,6 +63,8 @@ class PollingWorker(QObject):
         self._stopped = True
         set_shutting_down(True)
         self.internet_health.stop()
+        self.ping_history.flush(min_samples=5)
+        self.ping_history.close()
         try:
             self.guest_client.logout(timeout=0.4)
         except Exception:
@@ -208,6 +216,25 @@ class PollingWorker(QObject):
                     sample.local_pc_download_bps = min(sample.download_bps, pc_down)
                     sample.local_pc_upload_bps = min(sample.upload_bps, pc_up)
 
+            line_util = self._compute_line_utilization(sample)
+
+            self.ping_history.configure(
+                enabled=self.config.enable_ping_history,
+                retention_days=self.config.ping_history_retention_days,
+            )
+            if (
+                self.config.enable_ping_graph
+                and self.config.enable_ping_history
+                and not self._stopped
+            ):
+                self.ping_history.record_sample(
+                    ping_val,
+                    jitter_val,
+                    ping_lost=sample.ping_lost,
+                    line_utilization=line_util,
+                    endpoint=self.config.ping_endpoint,
+                )
+
             if self.config.enable_internet_health and not self._stopped:
                 self.internet_health.configure(
                     probe_interval_sec=self.config.health_probe_interval_sec,
@@ -215,7 +242,6 @@ class PollingWorker(QObject):
                     enable_uncached_dns=self.config.health_uncached_dns,
                     enable_dns_monitor=self.config.enable_dns_monitor,
                 )
-                line_util = self._compute_line_utilization(sample)
                 router_host = self.upnp.host if sample.box_reachable else ""
                 snapshot = self.internet_health.record_tick(
                     ping_val,

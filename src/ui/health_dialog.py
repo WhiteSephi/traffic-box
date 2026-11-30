@@ -25,7 +25,9 @@ from PySide6.QtWidgets import (
 
 from src.api.internet_health import _format_dns_error
 from src.api.models import HealthStatus, TrafficSample
+from src.api.ping_history import PingHistoryStore
 from src.config import AppConfig
+from src.ui.ping_history_view import PingHistoryTab
 from src.ui.tray import create_router_icon
 
 _STATUS_META: dict[HealthStatus, tuple[str, str]] = {
@@ -229,12 +231,18 @@ def build_health_advice(sample: TrafficSample) -> tuple[str, list[str]]:
 class InternetHealthDialog(QDialog):
     """Non-modal live diagnosis dialog showing multi-stage metrics, legend, and tips."""
 
+    TAB_LIVE = 0
+    TAB_HISTORY = 1
+    TAB_LEGEND = 2
+
     def __init__(
         self,
         config: AppConfig,
         *,
         on_recheck: Callable[[], None] | None = None,
         on_open_settings: Callable[[], None] | None = None,
+        ping_history: PingHistoryStore | None = None,
+        on_history_config_changed: Callable[[], None] | None = None,
         parent: QWidget | None = None,
         initial_tab: int = 0,
     ) -> None:
@@ -242,6 +250,8 @@ class InternetHealthDialog(QDialog):
         self.config = config
         self._on_recheck = on_recheck
         self._on_open_settings = on_open_settings
+        self._ping_history = ping_history
+        self._on_history_config_changed = on_history_config_changed
         self._last_icon_col = ""
         self._recheck_timer = QTimer(self)
         self._recheck_timer.setSingleShot(True)
@@ -288,13 +298,18 @@ class InternetHealthDialog(QDialog):
         self.config.health_height = self.height()
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self.history_tab.set_active(False)
         self._save_geometry_to_config()
         self.config.save()
         super().closeEvent(event)
 
     def hideEvent(self, event: QHideEvent) -> None:
+        self.history_tab.set_active(False)
         self._save_geometry_to_config()
         super().hideEvent(event)
+
+    def _on_tab_changed(self, idx: int) -> None:
+        self.history_tab.set_active(idx == self.TAB_HISTORY)
 
     def accept(self) -> None:
         self._save_geometry_to_config()
@@ -466,9 +481,19 @@ class InternetHealthDialog(QDialog):
 
         self.tabs.addTab(self._wrap_in_scroll(tab_live), "Aktuelle Diagnose")
 
-        # --- TAB 2: Status-Erklärung & Legende ---
+        # --- TAB 2: Langzeitstatistik ---
+        self.history_tab = PingHistoryTab(
+            self.config,
+            self._ping_history,
+            on_config_changed=self._on_history_config_changed,
+            parent=self,
+        )
+        self.tabs.addTab(self._wrap_in_scroll(self.history_tab), "Langzeitstatistik")
+
+        # --- TAB 3: Status-Erklärung & Legende ---
         tab_legend = self._build_legend_tab()
         self.tabs.addTab(self._wrap_in_scroll(tab_legend), "Status-Erklärung && Legende")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
 
         # --- Bottom Action Buttons ---
         btn_row = QHBoxLayout()

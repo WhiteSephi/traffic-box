@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 
 from src import __version__
 from src.api.fritz_monitor import FritzGuestMonitorClient
+from src.api.ping_history import PingHistoryStore
 from src.api.upnp_client import FritzUpnpClient
 from src.autostart import is_autostart_enabled, set_autostart
 from src.config import AppConfig, get_app_dir, get_config_dir
@@ -129,11 +130,15 @@ class SettingsDialog(QDialog):
         parent: QWidget | None = None,
         initial_tab: int = 0,
         on_request_quit: Callable[[], None] | None = None,
+        on_open_ping_history: Callable[[], None] | None = None,
+        ping_history: PingHistoryStore | None = None,
     ) -> None:
         super().__init__(parent)
         self.config = config
         self.on_apply = on_apply
         self._on_request_quit = on_request_quit
+        self._on_open_ping_history = on_open_ping_history
+        self._ping_history = ping_history
         self._latest_update_info: UpdateInfo | None = None
         self._update_thread: QThread | None = None
         self._update_worker: QObject | None = None
@@ -629,10 +634,10 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(tab_display_container, "Anzeige")
 
         # =========================================================================
-        # TAB 4: Netzwerk (Eigener PC & Diagnose)
+        # TAB 4: Netzwerk (Segment-Bar: PC-Traffic & Diagnose | Ping & Langzeitstatistik)
         # =========================================================================
-        tab_net = QWidget()
-        net_layout = QVBoxLayout(tab_net)
+        tab_net_diag = QWidget()
+        net_layout = QVBoxLayout(tab_net_diag)
         net_layout.setContentsMargins(8, 8, 8, 8)
         net_layout.setSpacing(8)
 
@@ -668,22 +673,11 @@ class SettingsDialog(QDialog):
         pc_layout.addLayout(pc_sub_layout)
         net_layout.addWidget(pc_group)
 
-        # Internet-Diagnose
-        diag_group = QGroupBox("Internet-Diagnose && Erreichbarkeit")
+        # Internet-Diagnose & Erreichbarkeit
+        diag_group = QGroupBox("Internet-Erreichbarkeit && DNS")
         diag_form = QFormLayout(diag_group)
         diag_form.setContentsMargins(10, 10, 10, 10)
         diag_form.setVerticalSpacing(6)
-
-        self.chk_ping_graph = QCheckBox("Ping- && Jitter-Graph anzeigen")
-        self.chk_ping_graph.setToolTip(
-            "Zeichnet unterhalb der Traffic-Graphen eine Echtzeit-Kurve für Latenz, Jitter und Paketverlust."
-        )
-        self.cmb_ping_endpoint = QComboBox()
-        self.cmb_ping_endpoint.setEditable(True)
-        self.cmb_ping_endpoint.addItems(["1.1.1.1", "8.8.8.8", "9.9.9.9", "heise.de", "google.com"])
-        self.cmb_ping_endpoint.setToolTip(
-            "Ziel-IP oder Hostname für die sekündliche ICMP-/TCP-Latenzmessung (Standard: 1.1.1.1)."
-        )
 
         self.chk_wan_pill = QCheckBox("Internet-Status im Footer anzeigen")
         self.chk_wan_pill.setToolTip(
@@ -721,8 +715,6 @@ class SettingsDialog(QDialog):
             "Umgeht lokale DNS-Caches per Zufalls-Subdomain und reduziert DNS-Anfragen im Normalbetrieb."
         )
 
-        diag_form.addRow("", self.chk_ping_graph)
-        diag_form.addRow("Ping-Ziel (Endpoint):", self.cmb_ping_endpoint)
         diag_form.addRow("", self.chk_wan_pill)
         diag_form.addRow("", self.chk_dns_pill)
         diag_form.addRow("", self.chk_internet_health)
@@ -732,7 +724,120 @@ class SettingsDialog(QDialog):
         net_layout.addWidget(diag_group)
         net_layout.addStretch(1)
 
-        self.tabs.addTab(self._wrap_in_scroll(tab_net), "Netzwerk")
+        # Subpage 2: Ping & Langzeitstatistik
+        tab_net_ping = QWidget()
+        ping_layout = QVBoxLayout(tab_net_ping)
+        ping_layout.setContentsMargins(8, 8, 8, 8)
+        ping_layout.setSpacing(8)
+
+        ping_live_group = QGroupBox("Live-Ping && Jitter")
+        ping_live_form = QFormLayout(ping_live_group)
+        ping_live_form.setContentsMargins(10, 10, 10, 10)
+        ping_live_form.setVerticalSpacing(6)
+
+        self.chk_ping_graph = QCheckBox("Ping- && Jitter-Graph anzeigen")
+        self.chk_ping_graph.setToolTip(
+            "Zeichnet unterhalb der Traffic-Graphen eine Echtzeit-Kurve für Latenz, Jitter und Paketverlust."
+        )
+        self.cmb_ping_endpoint = QComboBox()
+        self.cmb_ping_endpoint.setEditable(True)
+        self.cmb_ping_endpoint.addItems(["1.1.1.1", "8.8.8.8", "9.9.9.9", "heise.de", "google.com"])
+        self.cmb_ping_endpoint.setToolTip(
+            "Ziel-IP oder Hostname für die sekündliche ICMP-/TCP-Latenzmessung (Standard: 1.1.1.1)."
+        )
+        ping_live_form.addRow("", self.chk_ping_graph)
+        ping_live_form.addRow("Ping-Ziel (Endpoint):", self.cmb_ping_endpoint)
+        ping_layout.addWidget(ping_live_group)
+
+        history_group = QGroupBox("Langzeitstatistik (SQLite-Archiv)")
+        history_form = QFormLayout(history_group)
+        history_form.setContentsMargins(10, 10, 10, 10)
+        history_form.setVerticalSpacing(6)
+
+        self.chk_ping_history = QCheckBox("Langzeitmessung aktivieren")
+        self.chk_ping_history.setToolTip(
+            "Speichert 1-Minuten-Statistiken lokal in ping_history.db (wird erst bei Aktivierung angelegt)."
+        )
+        self.chk_ping_history.toggled.connect(lambda _chk: self._update_ping_history_meta())
+
+        self.cmb_ping_history_retention = QComboBox()
+        self.cmb_ping_history_retention.addItem("90 Tage", 90)
+        self.cmb_ping_history_retention.addItem("1 Jahr (365 Tage)", 365)
+        self.cmb_ping_history_retention.addItem("2 Jahre (730 Tage)", 730)
+        self.cmb_ping_history_retention.addItem("Unbegrenzt", 0)
+        self.cmb_ping_history_retention.setToolTip(
+            "Steuert nur das 1-Stunden-Langzeitarchiv ab Tag 31. Die letzten 30 Tage bleiben immer im 1-Minuten-Detail."
+        )
+
+        self.lbl_ping_history_info = QLabel("")
+        self.lbl_ping_history_info.setWordWrap(True)
+        self.lbl_ping_history_info.setStyleSheet("color: #8E9297; font-size: 8.3pt;")
+
+        hist_btn_row = QHBoxLayout()
+        hist_btn_row.setSpacing(6)
+        self.btn_open_ping_history = QPushButton("📊 Langzeitstatistik öffnen…")
+        self.btn_open_ping_history.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_ping_history.clicked.connect(self._on_open_ping_history_clicked)
+        self.btn_delete_ping_history = QPushButton("Daten löschen…")
+        self.btn_delete_ping_history.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_delete_ping_history.clicked.connect(self._on_delete_ping_history_clicked)
+        hist_btn_row.addWidget(self.btn_open_ping_history)
+        hist_btn_row.addWidget(self.btn_delete_ping_history)
+        hist_btn_row.addStretch(1)
+
+        history_form.addRow("", self.chk_ping_history)
+        history_form.addRow("Aufbewahrungsdauer:", self.cmb_ping_history_retention)
+        history_form.addRow(self.lbl_ping_history_info)
+        history_form.addRow(hist_btn_row)
+        ping_layout.addWidget(history_group)
+        ping_layout.addStretch(1)
+
+        # Container für Tab 4 ("Netzwerk") mit Segment-Bar
+        tab_net_container = QWidget()
+        net_container_layout = QVBoxLayout(tab_net_container)
+        net_container_layout.setContentsMargins(0, 8, 0, 0)
+        net_container_layout.setSpacing(4)
+
+        net_seg_row = QHBoxLayout()
+        net_seg_row.setContentsMargins(9, 0, 9, 0)
+
+        net_seg_bar = QFrame()
+        net_seg_bar.setObjectName("displaySegmentBar")
+        net_seg_layout = QHBoxLayout(net_seg_bar)
+        net_seg_layout.setContentsMargins(3, 3, 3, 3)
+        net_seg_layout.setSpacing(3)
+
+        self.btn_sub_net_diag = QPushButton("PC-Traffic && Diagnose")
+        self.btn_sub_net_diag.setCheckable(True)
+        self.btn_sub_net_diag.setChecked(True)
+        self.btn_sub_net_diag.setMinimumWidth(165)
+        self.btn_sub_net_diag.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.btn_sub_net_ping = QPushButton("Ping && Langzeitstatistik")
+        self.btn_sub_net_ping.setCheckable(True)
+        self.btn_sub_net_ping.setMinimumWidth(165)
+        self.btn_sub_net_ping.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self._net_seg_group = QButtonGroup(self)
+        self._net_seg_group.setExclusive(True)
+        self._net_seg_group.addButton(self.btn_sub_net_diag, 0)
+        self._net_seg_group.addButton(self.btn_sub_net_ping, 1)
+        self._net_seg_group.idClicked.connect(self._set_network_subpage)
+
+        net_seg_layout.addWidget(self.btn_sub_net_diag)
+        net_seg_layout.addWidget(self.btn_sub_net_ping)
+        self._style_display_segment_bar(net_seg_bar)
+
+        net_seg_row.addWidget(net_seg_bar)
+        net_seg_row.addStretch(1)
+        net_container_layout.addLayout(net_seg_row)
+
+        self.network_stack = QStackedWidget()
+        self.network_stack.addWidget(self._wrap_in_scroll(tab_net_diag))
+        self.network_stack.addWidget(self._wrap_in_scroll(tab_net_ping))
+        net_container_layout.addWidget(self.network_stack, 1)
+
+        self.tabs.addTab(tab_net_container, "Netzwerk")
 
         # =========================================================================
         # Subpage 2 in Anzeige: Themes & Farben (analog SystemBox)
@@ -1160,6 +1265,65 @@ class SettingsDialog(QDialog):
         self.spin_health_interval.setEnabled(checked)
         self.chk_health_uncached_dns.setEnabled(checked)
 
+    def _set_network_subpage(self, idx: int) -> None:
+        self.network_stack.setCurrentIndex(1 if idx == 1 else 0)
+
+    def _update_ping_history_meta(self) -> None:
+        enabled = self.chk_ping_history.isChecked()
+        self.cmb_ping_history_retention.setEnabled(enabled)
+        db_path = (
+            self._ping_history.db_path
+            if self._ping_history is not None
+            else (get_config_dir() / "ping_history.db")
+        )
+        if self._ping_history is not None:
+            has_db = self._ping_history.db_exists()
+            size_bytes = self._ping_history.db_size_bytes()
+        else:
+            try:
+                has_db = db_path.is_file()
+            except OSError:
+                has_db = False
+            size_bytes = 0
+
+        if has_db:
+            size_str = f"{max(1, size_bytes // 1024)} KB" if size_bytes < 1024 * 1024 else f"{size_bytes / (1024 * 1024):.1f} MB".replace(".", ",")
+            status_txt = f"Datei vorhanden ({size_str}): {db_path}"
+        elif enabled:
+            status_txt = f"Wird beim nächsten Tick angelegt: {db_path}"
+        else:
+            status_txt = f"Deaktiviert — Datei wird erst bei Aktivierung angelegt ({db_path})."
+
+        self.lbl_ping_history_info.setText(
+            f"{status_txt}\n"
+            "Verdichtung: 30 Tage im 1-Minuten-Detail, ab Tag 31 automatisch als 1-Stunden-Archiv."
+        )
+        self.btn_open_ping_history.setEnabled(
+            self._on_open_ping_history is not None and (enabled or has_db)
+        )
+        self.btn_delete_ping_history.setEnabled(has_db and self._ping_history is not None)
+
+    def _on_open_ping_history_clicked(self) -> None:
+        if self.chk_ping_history.isChecked() != self.config.enable_ping_history:
+            self._apply_changes()
+        if self._on_open_ping_history is not None:
+            self._on_open_ping_history()
+
+    def _on_delete_ping_history_clicked(self) -> None:
+        if self._ping_history is None:
+            return
+        ans = QMessageBox.question(
+            self,
+            "Langzeitstatistik löschen?",
+            "Möchtest du alle gespeicherten Ping- & Jitter-Langzeitdaten unwiderruflich löschen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self._ping_history.delete_database()
+        self._update_ping_history_meta()
+
     def _on_test_connection(self) -> None:
         """Test UPnP reachability and Fritz!OS login and show immediate inline feedback."""
         host = self.txt_host.text().strip() or "fritz.box"
@@ -1269,6 +1433,10 @@ class SettingsDialog(QDialog):
 
         self.chk_ping_graph.setChecked(self.config.enable_ping_graph)
         self.cmb_ping_endpoint.setEditText(self.config.ping_endpoint)
+        self.chk_ping_history.setChecked(self.config.enable_ping_history)
+        ret_idx = self.cmb_ping_history_retention.findData(self.config.ping_history_retention_days)
+        self.cmb_ping_history_retention.setCurrentIndex(max(0, ret_idx))
+        self._update_ping_history_meta()
         self.chk_wan_pill.setChecked(self.config.show_wan_status_pill)
         self.chk_dns_pill.setChecked(self.config.enable_dns_monitor)
         self.chk_internet_health.setChecked(self.config.enable_internet_health)
@@ -1345,6 +1513,9 @@ class SettingsDialog(QDialog):
 
         self.config.enable_ping_graph = self.chk_ping_graph.isChecked()
         self.config.ping_endpoint = self.cmb_ping_endpoint.currentText().strip() or "1.1.1.1"
+        self.config.enable_ping_history = self.chk_ping_history.isChecked()
+        ret_data = self.cmb_ping_history_retention.currentData()
+        self.config.ping_history_retention_days = int(ret_data) if ret_data is not None else 730
         self.config.show_wan_status_pill = self.chk_wan_pill.isChecked()
         self.config.enable_dns_monitor = self.chk_dns_pill.isChecked()
         self.config.enable_internet_health = self.chk_internet_health.isChecked()
@@ -1473,6 +1644,10 @@ class SettingsDialog(QDialog):
             self.chk_pc_in_header.setChecked(defaults.show_local_traffic_in_header)
             self.chk_ping_graph.setChecked(defaults.enable_ping_graph)
             self.cmb_ping_endpoint.setEditText(defaults.ping_endpoint)
+            self.chk_ping_history.setChecked(defaults.enable_ping_history)
+            ret_idx = self.cmb_ping_history_retention.findData(defaults.ping_history_retention_days)
+            self.cmb_ping_history_retention.setCurrentIndex(max(0, ret_idx))
+            self._update_ping_history_meta()
             self.chk_wan_pill.setChecked(defaults.show_wan_status_pill)
             self.chk_dns_pill.setChecked(defaults.enable_dns_monitor)
             self.chk_internet_health.setChecked(defaults.enable_internet_health)

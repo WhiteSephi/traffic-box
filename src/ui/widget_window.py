@@ -544,6 +544,8 @@ class TrafficBoxWindowMixin:
             parent=None,
             initial_tab=tab_idx,
             on_request_quit=self.quit_application,
+            on_open_ping_history=lambda: self.open_health_dialog(InternetHealthDialog.TAB_HISTORY),
+            ping_history=self._worker.ping_history,
         )
         self._settings_dlg.show()
         self._settings_dlg.raise_()
@@ -571,6 +573,8 @@ class TrafficBoxWindowMixin:
             self.config,
             on_recheck=self.request_health_probe.emit,
             on_open_settings=lambda: self.open_settings_dialog(SettingsDialog.TAB_NETWORK),
+            ping_history=self._worker.ping_history,
+            on_history_config_changed=self._on_settings_applied,
             parent=None,
             initial_tab=tab_idx,
         )

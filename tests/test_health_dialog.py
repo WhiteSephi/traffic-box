@@ -144,9 +144,10 @@ class TestInternetHealthDialogAndPill(unittest.TestCase):
         )
         try:
             self.assertTrue(bool(dlg.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
-            self.assertEqual(dlg.tabs.count(), 2)
+            self.assertEqual(dlg.tabs.count(), 3)
             self.assertEqual(dlg.tabs.tabText(0), "Aktuelle Diagnose")
-            self.assertEqual(dlg.tabs.tabText(1), "Status-Erklärung && Legende")
+            self.assertEqual(dlg.tabs.tabText(1), "Langzeitstatistik")
+            self.assertEqual(dlg.tabs.tabText(2), "Status-Erklärung && Legende")
 
             sample = TrafficSample(
                 is_connected=True,

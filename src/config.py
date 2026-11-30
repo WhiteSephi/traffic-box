@@ -180,6 +180,8 @@ class AppConfig:
     # Diagnostics & Network Health
     enable_ping_graph: bool = True
     ping_endpoint: str = "1.1.1.1"
+    enable_ping_history: bool = False
+    ping_history_retention_days: int = 730
     show_wan_status_pill: bool = True
     enable_dns_monitor: bool = True
     enable_internet_health: bool = True
@@ -263,6 +265,14 @@ class AppConfig:
         self.ui_scale_percent = int(round(self.ui_scale_percent / 5.0)) * 5
         self.history_seconds = _safe_int(self.history_seconds, 60, 10, 600)
         self.health_probe_interval_sec = _safe_int(self.health_probe_interval_sec, 30, 10, 120)
+        try:
+            ret_days = int(self.ping_history_retention_days)
+        except (ValueError, TypeError):
+            ret_days = 730
+        if ret_days == 0:
+            self.ping_history_retention_days = 0
+        else:
+            self.ping_history_retention_days = max(30, min(3650, ret_days))
 
         # Safe float helper
         def _safe_float(val: object, default: float, min_val: float, max_val: float) -> float:
@@ -282,7 +292,7 @@ class AppConfig:
             "always_on_top", "locked_pos", "snap_to_edges", "compact_mode", "graph_only_mode",
             "switch_up_down", "show_as_bits", "show_peak_rate", "show_guest_rate_labels",
             "show_session_totals", "show_connection_tooltip", "auto_link_scale",
-            "enable_ping_graph", "show_wan_status_pill", "enable_dns_monitor",
+            "enable_ping_graph", "enable_ping_history", "show_wan_status_pill", "enable_dns_monitor",
             "enable_internet_health", "health_uncached_dns", "debug_logging",
         )
         for b_field in bool_fields:

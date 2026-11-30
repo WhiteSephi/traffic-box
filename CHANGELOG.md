@@ -4,6 +4,16 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.2.0] - 2026-11-30
+### Added
+- **Langzeitstatistik für Ping, Jitter & Paketverlust (`src/api/ping_history.py`, `src/ui/ping_history_view.py`):**
+  - Lokales, striktes Opt-In-SQLite-Archiv (`ping_history.db` im Konfigurationsordner, wird erst bei Aktivierung angelegt) mit **zweistufiger Speicherung**: 30 Tage im 1-Minuten-Detail, ab Tag 31 automatische Verdichtung auf 1-Stunden-Buckets (Aufbewahrung: 90 Tage / 1 Jahr / 2 Jahre / Unbegrenzt).
+  - Separates Erfassen der **Ruhelast-Werte (`< 40 %` Auslastung)** zur sauberen Unterscheidung zwischen Bufferbloat und echten Leitungs-/Provider-Veränderungen; 100-%-Ausfälle werden als `NULL` mit roten Loss-Markern statt falscher `0 ms` gespeichert.
+  - Neuer Tab **„Langzeitstatistik“** im Diagnose-Dialog (`InternetHealthDialog`) mit Zeitraum-Auswahl (`6 Std` bis `Gesamt`), `Nur Ruhelast (< 40 %)`-Filter, 4 Trend-KPI-Karten, zweigeteiltem `QPainter`-Verlaufsgraph, `00–23 Uhr`-Tageszeitprofil, CSV-Export und Löschfunktion.
+### Changed
+- **Einstellungen → Tab „Netzwerk“ (`src/ui/settings_dlg.py`):**
+  - Per Segment-Bar übersichtlich in **„PC-Traffic & Diagnose“** und **„Ping & Langzeitstatistik“** aufgeteilt – inklusive direkter Verlinkung in den Statistik-Tab des Diagnose-Dialogs.
+
 ## [1.1.3] - 2026-11-30
 ### Fixed
 - **Einstellungen → Tab „Über“:**
