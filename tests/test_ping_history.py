@@ -105,7 +105,7 @@ class TestPingHistoryStore(unittest.TestCase):
     def test_two_tier_rollup_and_unlimited_vs_bounded_retention(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "ping_history.db"
-            now = int(time.time())
+            now = (int(time.time()) // 60) * 60 + 10
             old_40d = now - (40 * 86400)
             very_old_400d = now - (400 * 86400)
             recent_1h = now - 3600
@@ -143,7 +143,7 @@ class TestPingHistoryStore(unittest.TestCase):
             db_path = Path(tmp) / "ping_history.db"
             csv_path = Path(tmp) / "export.csv"
             store = PingHistoryStore(db_path=db_path, enabled=True)
-            t0 = 1_700_000_000
+            t0 = ((int(time.time()) - 120) // 60) * 60
             for i in range(6):
                 store.record_sample(15.0, 2.0, ping_lost=False, line_utilization=0.2, endpoint="8.8.8.8", now_ts=t0 + i)
             store.flush(min_samples=1)

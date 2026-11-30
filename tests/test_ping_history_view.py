@@ -47,7 +47,7 @@ class TestPingHistoryView(unittest.TestCase):
             cfg.enable_ping_history = True
             store = PingHistoryStore(db_path=db_path, enabled=True)
 
-            now = int(time.time())
+            now = (int(time.time()) // 60) * 60
             t1 = now - 600
             t2 = now - 120
             for i in range(5):
@@ -109,7 +109,7 @@ class TestPingHistoryView(unittest.TestCase):
             cfg = AppConfig()
             cfg.enable_ping_history = True
             store = PingHistoryStore(db_path=db_path, enabled=True)
-            now = int(time.time())
+            now = (int(time.time()) // 60) * 60
             for i in range(5):
                 store.record_sample(14.0, 1.2, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", now_ts=now - 120 + i)
             store.flush(min_samples=1)
