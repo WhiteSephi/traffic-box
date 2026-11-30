@@ -20,6 +20,9 @@ class TestWorkerForeignBox(unittest.TestCase):
             enable_guest_monitor=True,
             bound_box_udn="uuid:home-box-1234",
             bound_box_name="Home Fritz!Box",
+            enable_internet_health=False,
+            enable_ping_graph=False,
+            enable_dns_monitor=False,
         )
         worker = PollingWorker(config)
 
@@ -53,6 +56,9 @@ class TestWorkerForeignBox(unittest.TestCase):
             enable_guest_monitor=True,
             bound_box_udn="uuid:home-box-1234",
             bound_box_name="Home Fritz!Box",
+            enable_internet_health=False,
+            enable_ping_graph=False,
+            enable_dns_monitor=False,
         )
         worker = PollingWorker(config)
 
@@ -83,6 +89,9 @@ class TestWorkerForeignBox(unittest.TestCase):
             enable_guest_monitor=True,
             bound_box_udn="uuid:home-box-1234",
             bound_box_name="Home Fritz!Box",
+            enable_internet_health=False,
+            enable_ping_graph=False,
+            enable_dns_monitor=False,
         )
         worker = PollingWorker(config)
 
@@ -114,6 +123,9 @@ class TestWorkerForeignBox(unittest.TestCase):
             enable_guest_monitor=True,
             bound_box_udn="uuid:home-box-1234",
             bound_box_name="Home Fritz!Box",
+            enable_internet_health=False,
+            enable_ping_graph=False,
+            enable_dns_monitor=False,
         )
         worker = PollingWorker(config)
         worker.upnp.host = "192.168.178.1"

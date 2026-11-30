@@ -18,6 +18,7 @@ class TestWorkerLocalFallback(unittest.TestCase):
             enable_local_fallback=enable_fallback,
             enable_ping_graph=False,
             enable_dns_monitor=False,
+            enable_internet_health=False,
         )
         worker = PollingWorker(config)
         worker.net_health.tick = MagicMock(return_value=(None, 0.0, "", None))
