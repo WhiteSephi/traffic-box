@@ -250,6 +250,19 @@ class TestSettingsDialog(unittest.TestCase):
         finally:
             dlg.deleteLater()
 
+    def test_app_dir_and_update_controls_present(self) -> None:
+        """Verify General tab app-dir button and About tab update controls initialize cleanly."""
+        dlg = SettingsDialog(self.config, self._on_apply)
+        try:
+            self.assertTrue(hasattr(dlg, "btn_open_app_dir"))
+            self.assertTrue(hasattr(dlg, "btn_check_update"))
+            self.assertTrue(hasattr(dlg, "btn_install_update"))
+            self.assertTrue(hasattr(dlg, "lbl_update_status"))
+            self.assertTrue(dlg.btn_check_update.isEnabled())
+            self.assertFalse(dlg.btn_install_update.isVisible())
+        finally:
+            dlg.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -543,6 +543,7 @@ class TrafficBoxWindowMixin:
             on_apply=self._on_settings_applied,
             parent=None,
             initial_tab=tab_idx,
+            on_request_quit=self.quit_application,
         )
         self._settings_dlg.show()
         self._settings_dlg.raise_()

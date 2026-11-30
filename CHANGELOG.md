@@ -4,6 +4,16 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.1.0] - 2026-11-30
+### Added
+- **Self-Update-Mechanismus (`src/updater.py` & „Über“-Tab):**
+  - Manueller Button **„Nach Updates suchen“** auf der „Über“-Seite (fragt nur auf Klick die GitHub-Releases-API ab) inklusive **„Jetzt aktualisieren & neu starten“**.
+  - Lädt unter Windows `TrafficBox.exe` und unter Linux `TrafficBox-linux-src.tar.gz` herunter, verifiziert zwingend die `SHA256SUMS.txt`-Prüfsumme und ersetzt die Dateien mit anschließendem automatischem Neustart (Git-Entwicklerverzeichnisse werden automatisch geschützt).
+- **Programmverzeichnis & Windows-Metadaten:**
+  - Neuer Button **„Programmverzeichnis öffnen“** im Tab **Allgemein** zum schnellen Öffnen des aktuellen Installationsordners.
+  - Eingebettete Windows-Versionsinformationen (`VSVersionInfo`) in `TrafficBox.exe` (sichtbar unter *Eigenschaften → Details*).
+  - Release-Workflow (`.github/workflows/release.yml`) erzeugt zusätzlich `TrafficBox-linux-src.tar.gz` inklusive SHA256-Prüfsumme.
+
 ## [1.0.1] - 2026-11-29
 ### Added
 - **Internet-Diagnose-Logging (`trafficbox.health`):**

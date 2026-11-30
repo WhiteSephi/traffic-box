@@ -38,7 +38,8 @@
 ### Windows (Empfohlen – ohne Python)
 
 1. Lade die aktuelle **`TrafficBox.exe`** von den [GitHub Releases](https://github.com/WhiteSephi/traffic-box/releases/latest) herunter.
-2. Lege die Datei in einen beliebigen Ordner (z. B. `C:\Tools\TrafficBox\`) und starte sie per Doppelklick.
+2. Lege die Datei in einen benutzerlokalen Ordner ohne Admin-Rechte (empfohlen: **`%LOCALAPPDATA%\Programs\TrafficBox\`** oder z. B. `C:\Tools\TrafficBox\`) und starte sie per Doppelklick.
+3. Spätere Updates lassen sich direkt über **Einstellungen → Über → Nach Updates suchen** per Klick (SHA256-verifiziert) einspielen.
 
 > **Hinweis zu Windows SmartScreen:** Da `TrafficBox.exe` ein unsigniertes Open-Source-Binary ist, zeigt Windows beim allerersten Start eventuell eine SmartScreen-Meldung (*„Der PC wurde geschützt“*). Klicke auf **Weitere Informationen → Trotzdem ausführen**.
 > Optional kannst du die Integrität vorab gegen die `SHA256SUMS.txt` aus dem Release prüfen:
@@ -50,9 +51,11 @@
 
 ### Linux / CachyOS / Arch Linux (KDE Plasma)
 
+*(Empfohlener Speicherort für den Standalone-Betrieb mit In-App-Updater: `~/.local/share/trafficbox/`)*
+
 ```bash
-git clone https://github.com/WhiteSephi/traffic-box.git
-cd traffic-box
+git clone https://github.com/WhiteSephi/traffic-box.git ~/.local/share/trafficbox
+cd ~/.local/share/trafficbox
 
 # PySide6 über das Systempaket installieren (empfohlen unter KDE Plasma):
 sudo pacman -S pyside6
@@ -113,6 +116,7 @@ cp .env.example .env
   | `1.1.1.1` *(konfigurierbar)* | `1 s` | ICMP-Echo (Fallback TCP `443`/`53`) für Live-Ping & Jitter | `Ping- & Jitter-Graph anzeigen` |
   | Aktiver System-DNS *(Anfrage an `cloudflare.com` bzw. `tb-<nonce>.tbcheck.cloudflare.com`)* | `30 s` *(bzw. `1 s` ohne direkte DNS-Prüfung)* | DNS-Antwortzeit, RCODE- & Hijack-Prüfung | `System-DNS überwachen` / `Direkte DNS-Prüfung (ohne Cache)` |
   | `cp.cloudflare.com` & `connectivitycheck.gstatic.com` *(Kaltstart-Fallback: `1.1.1.1` / `8.8.8.8`)* | `30 s` *(`5 s` bei Störung)* | Dual-Stack HTTPS-`204`-Tests & Verbindungs-Check | `Aktive Internet-Erreichbarkeit prüfen` |
+  | `api.github.com` / `github.com` | *Nur auf Klick* | Manueller Update-Check & SHA256-verifizierter Download | Nur bei Klick auf `Nach Updates suchen` |
 
   *Hinweis: Externe Gegenstellen sehen dabei technisch bedingt ausschließlich deine öffentliche IP-Adresse, das Abfrage-Intervall und den Standard-Header (`User-Agent: TrafficBox`), jedoch keinerlei persönliche oder lokale Netzwerkdaten.*
 

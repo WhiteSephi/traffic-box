@@ -1,6 +1,70 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
+import re
+import sys
+
+
+def _read_app_version() -> tuple[int, int, int, int]:
+    init_path = os.path.join('src', '__init__.py')
+    ver_str = '1.0.0'
+    if os.path.exists(init_path):
+        with open(init_path, encoding='utf-8') as fh:
+            match = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', fh.read())
+            if match:
+                ver_str = match.group(1)
+    nums = [int(p) for p in ver_str.split('-')[0].split('.') if p.isdigit()]
+    while len(nums) < 4:
+        nums.append(0)
+    return tuple(nums[:4])
+
+
+_ver_tuple = _read_app_version()
+_ver_dot = '.'.join(str(n) for n in _ver_tuple[:3])
+_version_info = None
+if sys.platform == 'win32':
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo,
+        StringFileInfo,
+        StringStruct,
+        StringTable,
+        VarFileInfo,
+        VarStruct,
+        VSVersionInfo,
+    )
+
+    _version_info = VSVersionInfo(
+        ffi=FixedFileInfo(
+            filevers=_ver_tuple,
+            prodvers=_ver_tuple,
+            mask=0x3F,
+            flags=0x0,
+            OS=0x40004,
+            fileType=0x1,
+            subtype=0x0,
+            date=(0, 0),
+        ),
+        kids=[
+            StringFileInfo(
+                [
+                    StringTable(
+                        '040704B0',
+                        [
+                            StringStruct('CompanyName', 'WhiteSephi'),
+                            StringStruct('FileDescription', 'TrafficBox – Live-Desktop-Widget'),
+                            StringStruct('FileVersion', _ver_dot),
+                            StringStruct('InternalName', 'TrafficBox'),
+                            StringStruct('LegalCopyright', 'MIT License – WhiteSephi'),
+                            StringStruct('OriginalFilename', 'TrafficBox.exe'),
+                            StringStruct('ProductName', 'TrafficBox'),
+                            StringStruct('ProductVersion', _ver_dot),
+                        ],
+                    )
+                ]
+            ),
+            VarFileInfo([VarStruct('Translation', [0x0407, 1200])]),
+        ],
+    )
 
 a = Analysis(
     ['src/main.py'],
@@ -92,5 +156,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    version=_version_info,
     icon=['assets/app_icon.ico'] if os.path.exists('assets/app_icon.ico') else None,
 )
