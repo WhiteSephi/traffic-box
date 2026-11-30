@@ -160,3 +160,9 @@ class TestPingHistoryStore(unittest.TestCase):
             store.delete_database()
             self.assertFalse(db_path.exists())
             self.assertFalse(store.db_exists())
+
+    def test_pyinstaller_spec_does_not_exclude_sqlite3(self) -> None:
+        spec_path = Path(__file__).resolve().parent.parent / "TrafficBox.spec"
+        spec_text = spec_path.read_text(encoding="utf-8")
+        self.assertNotIn("'sqlite3'", spec_text)
+        self.assertNotIn("'_sqlite3'", spec_text)

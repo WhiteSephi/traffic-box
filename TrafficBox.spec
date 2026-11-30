@@ -77,7 +77,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         'tkinter', 'unittest', 'test',
-        'decimal', '_decimal', 'lzma', '_lzma', 'bz2', '_bz2', 'sqlite3', '_sqlite3',
+        'decimal', '_decimal', 'lzma', '_lzma', 'bz2', '_bz2',
         'PySide6.QtQuick', 'PySide6.QtQml', 'PySide6.QtPdf',
         'PySide6.QtNetwork', 'PySide6.QtOpenGL', 'PySide6.QtVirtualKeyboard',
         'PySide6.QtWebEngine', 'PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets',

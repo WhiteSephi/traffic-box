@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.2.1] - 2026-11-30
+### Fixed
+- **Windows-Standalone-Binary (`TrafficBox.spec`):**
+  - `sqlite3` und `_sqlite3` aus der PyInstaller-`excludes`-Liste entfernt, damit die gepackte `TrafficBox.exe` ohne `ModuleNotFoundError: No module named 'sqlite3'` startet.
+
 ## [1.2.0] - 2026-11-30
 ### Added
 - **Langzeitstatistik für Ping, Jitter & Paketverlust (`src/api/ping_history.py`, `src/ui/ping_history_view.py`):**
