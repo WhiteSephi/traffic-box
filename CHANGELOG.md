@@ -4,6 +4,13 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.3.2] - 2026-11-30
+### Changed
+- **Interne Modularisierung (Code-Struktur):**
+  - `src/ui/settings_dlg.py` in das Paket `src/ui/settings/` (`tabs_general_fritz.py`, `tabs_display_network.py`, `tab_about.py`) mit Tab-Mixins und schlankem `SettingsDialog` aufgeteilt.
+  - `src/api/ping_history.py` in Datenmodelle (`src/api/ping_history_models.py`), reine Aggregations-/Statistik- & CSV-Logik (`src/api/ping_history_analytics.py`) und den SQLite-Store (`src/api/ping_history.py`) getrennt.
+  - `src/ui/ping_history_view.py` von den beiden `QPainter`-Charts (`src/ui/ping_history_charts.py`) entkoppelt.
+
 ## [1.3.1] - 2026-11-30
 ### Fixed
 - **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`):**
