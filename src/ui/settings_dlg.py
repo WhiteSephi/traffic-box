@@ -227,18 +227,8 @@ class SettingsDialog(QDialog):
             "Wartezeit nach dem Systemstart vor der ersten Router-Abfrage (hilfreich, falls WLAN/Netzwerk erst verbindet)."
         )
 
-        self.btn_open_app_dir = QPushButton("📂 Programmverzeichnis öffnen")
-        self.btn_open_app_dir.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_open_app_dir.setToolTip(
-            f"Öffnet das aktuelle Programmverzeichnis im Dateimanager ({get_app_dir()})."
-        )
-        self.btn_open_app_dir.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_app_dir())))
-        )
-
         sys_form.addRow(self.chk_autostart)
         sys_form.addRow("Startverzögerung:", self.spin_delay)
-        sys_form.addRow("Programmordner:", self.btn_open_app_dir)
         gen_layout.addWidget(sys_group)
 
         # Fenster & Verhalten (analog SystemBox)
@@ -263,8 +253,8 @@ class SettingsDialog(QDialog):
         win_form.addRow(self.chk_snap_edges)
         gen_layout.addWidget(win_group)
 
-        # Diagnose & Protokollierung
-        diag_group = QGroupBox("Diagnose && Protokollierung")
+        # Diagnose & Ordner
+        diag_group = QGroupBox("Diagnose && Ordner")
         diag_layout = QVBoxLayout(diag_group)
         diag_layout.setContentsMargins(10, 10, 10, 10)
         diag_layout.setSpacing(6)
@@ -278,18 +268,27 @@ class SettingsDialog(QDialog):
 
         diag_btn_row = QHBoxLayout()
         diag_btn_row.setSpacing(8)
-        self.btn_open_logs = QPushButton("📂 Log-Ordner öffnen")
+        self.btn_open_app_dir = QPushButton("📂 Programmordner")
+        self.btn_open_app_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_app_dir.setToolTip(
+            f"Öffnet das aktuelle Programmverzeichnis im Dateimanager ({get_app_dir()})."
+        )
+        self.btn_open_app_dir.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_app_dir())))
+        )
+        self.btn_open_logs = QPushButton("📂 Log-Ordner")
         self.btn_open_logs.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_logs.setToolTip("Öffnet das Verzeichnis mit der lokalen Log-Datei.")
         self.btn_open_logs.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_log_dir())))
         )
-        self.btn_copy_diag = QPushButton("📋 Diagnose-Bericht kopieren")
+        self.btn_copy_diag = QPushButton("📋 Diagnose-Bericht")
         self.btn_copy_diag.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_diag.setToolTip(
             "Kopiert anonymisierte System-Infos und die letzten Log-Zeilen in die Zwischenablage."
         )
         self.btn_copy_diag.clicked.connect(self._copy_diagnostics_to_clipboard)
+        diag_btn_row.addWidget(self.btn_open_app_dir)
         diag_btn_row.addWidget(self.btn_open_logs)
         diag_btn_row.addWidget(self.btn_copy_diag)
         diag_btn_row.addStretch(1)
