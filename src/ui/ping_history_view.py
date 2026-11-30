@@ -34,12 +34,35 @@ from PySide6.QtWidgets import (
 )
 
 from src.api.ping_history import (
+    HealthChronicleSummary,
+    HealthEvent,
     HourlyProfileEntry,
     PingHistoryBucket,
     PingHistoryStore,
     PingHistorySummary,
 )
 from src.config import AppConfig
+
+
+_EVENT_STYLE: dict[str, tuple[str, str]] = {
+    "offline": ("Offline", "#FF5252"),
+    "zombie_wan": ("Verbindung hängt", "#FF5252"),
+    "dns_error": ("DNS-Störung", "#FF7043"),
+    "lan_error": ("LAN-Problem", "#BB86FC"),
+    "degraded": ("Eingeschränkt", "#FFAB00"),
+}
+
+
+def _fmt_duration(seconds: int) -> str:
+    s = max(0, int(seconds))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        m, rem = divmod(s, 60)
+        return f"{m} Min" if rem == 0 else f"{m}m {rem}s"
+    h, rem = divmod(s, 3600)
+    m = rem // 60
+    return f"{h}h {m:02d}m"
 
 
 def _fmt_ms(val: float | None, decimals: int = 1) -> str:
@@ -66,6 +89,8 @@ class PingHistoryGraphWidget(QWidget):
         self._overall_median_ms: float | None = None
         self._hover_idx: int | None = None
         self._hours: int | None = 24
+        self._show_lan: bool = True
+        self._show_dns: bool = False
         self.setMinimumHeight(210)
         self.setMouseTracking(True)
 
@@ -74,10 +99,15 @@ class PingHistoryGraphWidget(QWidget):
         buckets: list[PingHistoryBucket],
         overall_median_ms: float | None,
         hours: int | None,
+        *,
+        show_lan: bool = True,
+        show_dns: bool = False,
     ) -> None:
         self._buckets = list(buckets)
         self._overall_median_ms = overall_median_ms
         self._hours = hours
+        self._show_lan = show_lan
+        self._show_dns = show_dns
         self._hover_idx = None
         self.update()
 
@@ -158,7 +188,13 @@ class PingHistoryGraphWidget(QWidget):
         p_vals = [
             v
             for b in self._buckets
-            for v in (b.ping_p95, b.ping_median, b.ping_min)
+            for v in (
+                b.ping_p95,
+                b.ping_median,
+                b.ping_min,
+                b.lan_ping_median if self._show_lan else None,
+                b.dns_median if self._show_dns else None,
+            )
             if v is not None
         ]
         ping_max_y = max(25.0, (max(p_vals) * 1.15) if p_vals else 50.0)
@@ -279,6 +315,37 @@ class PingHistoryGraphWidget(QWidget):
             painter.setPen(ref_pen)
             painter.drawLine(QPointF(ping_rect.left(), ref_y), QPointF(ping_rect.right(), ref_y))
 
+        # Optional LAN-Ping & DNS-Latency overlays
+        for enabled, attr, col_hex, pen_style in (
+            (self._show_lan, "lan_ping_median", "#BB86FC", Qt.PenStyle.SolidLine),
+            (self._show_dns, "dns_median", "#00E676", Qt.PenStyle.DotLine),
+        ):
+            if not enabled:
+                continue
+            ov_pen = QPen(QColor(col_hex), 1.3, pen_style)
+            painter.setPen(ov_pen)
+            ov_path = QPainterPath()
+            started = False
+            prev_ts: int | None = None
+            prev_step: int = 60
+            for b in self._buckets:
+                val = getattr(b, attr, None)
+                if val is None:
+                    started = False
+                    prev_ts = None
+                    continue
+                if prev_ts is not None and (b.bucket_ts - prev_ts) > max(prev_step, b.bucket_seconds) * 2.2:
+                    started = False
+                pt = QPointF(_x_for(b.bucket_ts), _y_ping(float(val)))
+                if not started:
+                    ov_path.moveTo(pt)
+                    started = True
+                else:
+                    ov_path.lineTo(pt)
+                prev_ts = b.bucket_ts
+                prev_step = b.bucket_seconds
+            painter.drawPath(ov_path)
+
         # Loss markers (red ticks at bottom of Ping panel)
         loss_col = QColor("#FF5252")
         painter.setPen(Qt.PenStyle.NoPen)
@@ -337,12 +404,19 @@ class PingHistoryGraphWidget(QWidget):
             painter.drawLine(QPointF(hx, ping_rect.top()), QPointF(hx, jit_rect.bottom()))
 
             ts_str = datetime.fromtimestamp(hb.bucket_ts).strftime("%d.%m.%Y %H:%M")
+            extra_parts: list[str] = []
+            if hb.lan_ping_median is not None:
+                extra_parts.append(f"LAN: {_fmt_ms(hb.lan_ping_median)}")
+            if hb.dns_median is not None:
+                extra_parts.append(f"DNS: {_fmt_ms(hb.dns_median)}")
             lines = [
                 f"{ts_str} ({hb.endpoint})",
                 f"Ping: {_fmt_ms(hb.ping_median)} (Min {_fmt_ms(hb.ping_min)} / p95 {_fmt_ms(hb.ping_p95)})",
                 f"Jitter: {_fmt_ms(hb.jitter_avg)} (p95 {_fmt_ms(hb.jitter_p95)})",
                 f"Verlust: {hb.loss_pct:.1f} % ({hb.loss_count}/{hb.sample_count}) • Last: {hb.avg_util_pct:.0f} %",
             ]
+            if extra_parts:
+                lines.append(" • ".join(extra_parts))
             fm = QFontMetrics(font_sm)
             box_w = max(fm.horizontalAdvance(line) for line in lines) + 16
             box_h = len(lines) * (fm.height() + 2) + 10
@@ -597,7 +671,37 @@ class PingHistoryTab(QWidget):
         self.paused_banner.setVisible(False)
         main_lay.addWidget(self.paused_banner)
 
-        # Range & Filter Toolbar
+        # Segment Bar (Verlauf & Profil | Störungs-Chronik) + Shared Time-Range Toolbar
+        seg_row = QHBoxLayout()
+        seg_row.setSpacing(4)
+        self._view_seg_group = QButtonGroup(self)
+        self._view_seg_group.setExclusive(True)
+
+        self.btn_view_chart = QPushButton("Verlauf && Profil")
+        self.btn_view_chart.setCheckable(True)
+        self.btn_view_chart.setChecked(True)
+        self.btn_view_chart.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.btn_view_events = QPushButton("Störungs-Chronik")
+        self.btn_view_events.setCheckable(True)
+        self.btn_view_events.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        seg_btn_style = (
+            "QPushButton { padding: 4px 10px; min-width: 0px; font-size: 8.3pt; }"
+            "QPushButton:checked { background-color: #0E7490; border-color: #22D3EE; color: #FFFFFF; font-weight: bold; }"
+        )
+        self.btn_view_chart.setStyleSheet(seg_btn_style)
+        self.btn_view_events.setStyleSheet(seg_btn_style)
+
+        self._view_seg_group.addButton(self.btn_view_chart, 0)
+        self._view_seg_group.addButton(self.btn_view_events, 1)
+        self._view_seg_group.idClicked.connect(self._on_subview_changed)
+        seg_row.addWidget(self.btn_view_chart)
+        seg_row.addWidget(self.btn_view_events)
+        seg_row.addStretch(1)
+        main_lay.addLayout(seg_row)
+
+        # Shared Range Toolbar
         tb_row = QHBoxLayout()
         tb_row.setSpacing(3)
         self._range_group = QButtonGroup(self)
@@ -618,6 +722,17 @@ class PingHistoryTab(QWidget):
         self._range_group.idClicked.connect(self._on_range_clicked)
         tb_row.addStretch(1)
         main_lay.addLayout(tb_row)
+
+        self.view_stack = QStackedWidget(self)
+        self.view_stack.setMinimumWidth(0)
+        main_lay.addWidget(self.view_stack, 1)
+
+        # --- Subview 0: Verlauf & Profil ---
+        chart_page = QWidget()
+        chart_page.setMinimumWidth(0)
+        chart_lay = QVBoxLayout(chart_page)
+        chart_lay.setContentsMargins(0, 0, 0, 0)
+        chart_lay.setSpacing(8)
 
         filter_row = QHBoxLayout()
         filter_row.setSpacing(6)
@@ -648,7 +763,26 @@ class PingHistoryTab(QWidget):
         filter_row.addStretch(1)
         filter_row.addWidget(self.btn_export_csv)
         filter_row.addWidget(self.btn_delete_db)
-        main_lay.addLayout(filter_row)
+        chart_lay.addLayout(filter_row)
+
+        overlay_row = QHBoxLayout()
+        overlay_row.setSpacing(10)
+        self.chk_show_lan = QCheckBox("LAN-Ping")
+        self.chk_show_lan.setChecked(True)
+        self.chk_show_lan.setStyleSheet("color: #BB86FC; font-size: 8.1pt;")
+        self.chk_show_lan.setToolTip("Zeichnet den Router-/Gateway-Ping im Graph ein (trennt Heimnetz von ISP).")
+        self.chk_show_lan.toggled.connect(lambda _chk: self.refresh_data())
+
+        self.chk_show_dns = QCheckBox("DNS-Latenz")
+        self.chk_show_dns.setChecked(False)
+        self.chk_show_dns.setStyleSheet("color: #00E676; font-size: 8.1pt;")
+        self.chk_show_dns.setToolTip("Zeichnet die gemessene DNS-Antwortzeit gepunktet im Graph ein.")
+        self.chk_show_dns.toggled.connect(lambda _chk: self.refresh_data())
+
+        overlay_row.addWidget(self.chk_show_lan)
+        overlay_row.addWidget(self.chk_show_dns)
+        overlay_row.addStretch(1)
+        chart_lay.addLayout(overlay_row)
 
         # 4 KPI Cards (2x2 grid so narrow dialog widths never clip horizontally)
         kpi_grid = QGridLayout()
@@ -659,20 +793,66 @@ class PingHistoryTab(QWidget):
         self._kpi_p95_val, self._kpi_p95_sub = self._make_kpi_card(kpi_grid, 0, 1, "Ping p95 (Spitzen)")
         self._kpi_jit_val, self._kpi_jit_sub = self._make_kpi_card(kpi_grid, 1, 0, "Ø Jitter")
         self._kpi_loss_val, self._kpi_loss_sub = self._make_kpi_card(kpi_grid, 1, 1, "Paketverlust")
-        main_lay.addLayout(kpi_grid)
+        chart_lay.addLayout(kpi_grid)
 
         # Main Dual Chart
         self.graph_widget = PingHistoryGraphWidget(self.config, self)
-        main_lay.addWidget(self.graph_widget, 1)
+        chart_lay.addWidget(self.graph_widget, 1)
 
         # Hourly Profile Header + Widget
         lbl_profile = QLabel("Tageszeit-Profil (00–23 Uhr, lokaler Median-Ping)")
         lbl_profile.setWordWrap(True)
+        lbl_profile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lbl_profile.setStyleSheet("color: #94A3B8; font-size: 8.2pt; font-weight: bold;")
-        main_lay.addWidget(lbl_profile)
+        chart_lay.addWidget(lbl_profile)
 
         self.hourly_widget = HourlyProfileWidget(self.config, self)
-        main_lay.addWidget(self.hourly_widget)
+        chart_lay.addWidget(self.hourly_widget)
+
+        self.view_stack.addWidget(chart_page)
+
+        # --- Subview 1: Störungs-Chronik ---
+        events_page = QWidget()
+        events_page.setMinimumWidth(0)
+        events_lay = QVBoxLayout(events_page)
+        events_lay.setContentsMargins(0, 0, 0, 0)
+        events_lay.setSpacing(8)
+
+        ev_filter_row = QHBoxLayout()
+        ev_filter_row.setSpacing(6)
+        self.chk_severe_only = QCheckBox("Nur Ausfälle && DNS")
+        self.chk_severe_only.setToolTip("Blendet leichte Qualitätswarnungen aus und zeigt nur Ausfälle, Hänger, DNS- und LAN-Störungen.")
+        self.chk_severe_only.toggled.connect(lambda _chk: self.refresh_data())
+
+        self.btn_export_events_csv = QPushButton("Chronik-CSV")
+        self.btn_export_events_csv.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_export_events_csv.setStyleSheet("QPushButton { padding: 3px 8px; font-size: 8.2pt; }")
+        self.btn_export_events_csv.clicked.connect(self._on_export_events_csv)
+
+        ev_filter_row.addWidget(self.chk_severe_only)
+        ev_filter_row.addStretch(1)
+        ev_filter_row.addWidget(self.btn_export_events_csv)
+        events_lay.addLayout(ev_filter_row)
+
+        ev_kpi_grid = QGridLayout()
+        ev_kpi_grid.setSpacing(6)
+        ev_kpi_grid.setColumnStretch(0, 1)
+        ev_kpi_grid.setColumnStretch(1, 1)
+        ev_kpi_grid.setColumnStretch(2, 1)
+        self._ev_uptime_val, self._ev_uptime_sub = self._make_kpi_card(ev_kpi_grid, 0, 0, "Verfügbarkeit")
+        self._ev_count_val, self._ev_count_sub = self._make_kpi_card(ev_kpi_grid, 0, 1, "Ereignisse")
+        self._ev_down_val, self._ev_down_sub = self._make_kpi_card(ev_kpi_grid, 0, 2, "Ausfallzeit")
+        events_lay.addLayout(ev_kpi_grid)
+
+        self.events_list_container = QWidget()
+        self.events_list_container.setMinimumWidth(0)
+        self.events_list_layout = QVBoxLayout(self.events_list_container)
+        self.events_list_layout.setContentsMargins(0, 0, 0, 0)
+        self.events_list_layout.setSpacing(6)
+        events_lay.addWidget(self.events_list_container)
+        events_lay.addStretch(1)
+
+        self.view_stack.addWidget(events_page)
 
         self.lbl_footer_meta = QLabel("")
         self.lbl_footer_meta.setWordWrap(True)
@@ -716,6 +896,10 @@ class PingHistoryTab(QWidget):
                 self._refresh_timer.start()
         else:
             self._refresh_timer.stop()
+
+    def _on_subview_changed(self, idx: int) -> None:
+        self.view_stack.setCurrentIndex(1 if idx == 1 else 0)
+        self.refresh_data()
 
     def _on_range_clicked(self, idx: int) -> None:
         if 0 <= idx < len(self._RANGE_OPTIONS):
@@ -823,14 +1007,107 @@ class PingHistoryTab(QWidget):
         self._kpi_loss_val.setText(f"{summary.loss_pct:.2f} %".replace(".", ","))
         self._kpi_loss_sub.setText(f"{summary.total_losses} / {summary.total_samples} Pings")
 
-        self.graph_widget.set_data(buckets, summary.median_ping_ms, self._selected_hours)
+        self.graph_widget.set_data(
+            buckets,
+            summary.median_ping_ms,
+            self._selected_hours,
+            show_lan=self.chk_show_lan.isChecked(),
+            show_dns=self.chk_show_dns.isChecked(),
+        )
         self.hourly_widget.set_entries(hourly)
+
+        # Refresh Chronicle subview
+        events, ev_summary = self.store.query_health_events(
+            self._selected_hours,
+            severe_only=self.chk_severe_only.isChecked(),
+        )
+        self._ev_uptime_val.setText(f"{ev_summary.uptime_pct:.2f} %".replace(".", ","))
+        self._ev_uptime_sub.setText(f"{ev_summary.outage_events} Ausfälle")
+        self._ev_count_val.setText(str(ev_summary.total_events))
+        self._ev_count_sub.setText("im Zeitraum")
+        self._ev_down_val.setText(_fmt_duration(ev_summary.total_downtime_sec))
+        self._ev_down_sub.setText("gesamt")
+        self._render_events_list(events)
 
         size_str = _fmt_size(self.store.db_size_bytes())
         ret = self.config.ping_history_retention_days
         ret_str = "Unbegrenzt" if ret == 0 else f"{ret} Tage"
         self.lbl_footer_meta.setText(
             f"Datenbank: {self.store.db_path} ({size_str}) • Aufbewahrung: {ret_str} • Detail-Buckets: 30 Tage (1 Min), danach 1 Std"
+        )
+
+    def _render_events_list(self, events: list[HealthEvent]) -> None:
+        while self.events_list_layout.count():
+            item = self.events_list_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+        if not events:
+            empty = QLabel("Keine Störungen im gewählten Zeitraum aufgezeichnet.")
+            empty.setWordWrap(True)
+            empty.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            empty.setStyleSheet("color: #94A3B8; font-size: 8.6pt; padding: 12px;")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.events_list_layout.addWidget(empty)
+            return
+
+        for ev in events[:50]:
+            title_base, col = _EVENT_STYLE.get(ev.status, (ev.status, "#94A3B8"))
+            tag = ev.short_tag or title_base
+            start_str = datetime.fromtimestamp(ev.start_ts).strftime("%d.%m. %H:%M:%S")
+            end_str = (
+                datetime.fromtimestamp(ev.end_ts).strftime("%H:%M:%S")
+                if ev.end_ts is not None
+                else "laufend"
+            )
+            dur_str = _fmt_duration(ev.duration_seconds())
+
+            card = QFrame()
+            card.setMinimumWidth(0)
+            card.setStyleSheet(
+                f"QFrame {{ background-color: #1E2530; border: 1px solid #2D3748; "
+                f"border-left: 4px solid {col}; border-radius: 5px; }}"
+            )
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(9, 6, 9, 6)
+            c_lay.setSpacing(2)
+
+            lbl_head = QLabel(f"{tag}  •  {start_str} – {end_str} ({dur_str})")
+            lbl_head.setWordWrap(True)
+            lbl_head.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            lbl_head.setStyleSheet(f"color: {col}; font-weight: bold; font-size: 8.5pt; border: none;")
+
+            lbl_reason = QLabel(ev.reason or "Keine Detailmeldung")
+            lbl_reason.setWordWrap(True)
+            lbl_reason.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            lbl_reason.setStyleSheet("color: #CBD5E1; font-size: 8.1pt; border: none;")
+
+            c_lay.addWidget(lbl_head)
+            c_lay.addWidget(lbl_reason)
+            self.events_list_layout.addWidget(card)
+
+    def _on_export_events_csv(self) -> None:
+        if self.store is None:
+            return
+        default_name = f"trafficbox_health_chronicle_{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Störungs-Chronik als CSV exportieren",
+            str(Path.home() / default_name),
+            "CSV-Dateien (*.csv);;Alle Dateien (*)",
+        )
+        if not file_path:
+            return
+        count = self.store.export_events_csv(
+            Path(file_path),
+            self._selected_hours,
+            severe_only=self.chk_severe_only.isChecked(),
+        )
+        QMessageBox.information(
+            self,
+            "CSV-Export abgeschlossen",
+            f"Es wurden {count} Störungs-Einträge nach\n{file_path}\nexportiert.",
         )
 
     def _on_export_csv(self) -> None:

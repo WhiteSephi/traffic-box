@@ -41,6 +41,10 @@ class PingHistoryBucket:
     idle_jitter_avg: float | None
     avg_util_pct: float
     bucket_seconds: int = 60
+    lan_ping_median: float | None = None
+    dns_median: float | None = None
+    dns_p95: float | None = None
+    dns_fail_count: int = 0
 
     @property
     def loss_pct(self) -> float:
@@ -79,6 +83,38 @@ class HourlyProfileEntry:
     bucket_count: int
 
 
+@dataclass(frozen=True)
+class HealthEvent:
+    """Recorded internet health incident or degradation interval."""
+
+    id: int
+    start_ts: int
+    end_ts: int | None
+    status: str
+    short_tag: str
+    reason: str
+    lan_ok: bool | None = None
+    ipv4_ok: bool | None = None
+    ipv6_ok: bool | None = None
+    dns_ok: bool | None = None
+
+    def duration_seconds(self, now_ts: int | None = None) -> int:
+        """Return incident duration in seconds (using now_ts if still ongoing)."""
+        end = self.end_ts if self.end_ts is not None else (int(time.time()) if now_ts is None else int(now_ts))
+        return max(0, end - self.start_ts)
+
+
+@dataclass(frozen=True)
+class HealthChronicleSummary:
+    """Availability and incident summary across the queried time range."""
+
+    uptime_pct: float = 100.0
+    total_events: int = 0
+    outage_events: int = 0
+    total_downtime_sec: int = 0
+    monitored_sec: int = 0
+
+
 def _percentile(sorted_vals: list[float], pct: float) -> float:
     """Compute percentile from a non-empty sorted list of floats."""
     n = len(sorted_vals)
@@ -109,6 +145,9 @@ class _ActiveMinuteBuffer:
         "jitters",
         "idle_pings",
         "idle_jitters",
+        "lan_pings",
+        "dns_latencies",
+        "dns_fail_count",
         "util_sum",
     )
 
@@ -121,6 +160,9 @@ class _ActiveMinuteBuffer:
         self.jitters: list[float] = []
         self.idle_pings: list[float] = []
         self.idle_jitters: list[float] = []
+        self.lan_pings: list[float] = []
+        self.dns_latencies: list[float] = []
+        self.dns_fail_count = 0
         self.util_sum: float = 0.0
 
     def add(
@@ -130,11 +172,21 @@ class _ActiveMinuteBuffer:
         *,
         ping_lost: bool,
         line_utilization: float,
+        lan_ping_ms: float | None = None,
+        dns_ms: float | None = None,
+        dns_ok: bool | None = None,
     ) -> None:
         self.sample_count += 1
         util = max(0.0, min(1.0, float(line_utilization)))
         self.util_sum += util
         is_idle = util < IDLE_UTIL_MAX
+
+        if lan_ping_ms is not None and lan_ping_ms >= 0.0:
+            self.lan_pings.append(float(lan_ping_ms))
+        if dns_ok is False:
+            self.dns_fail_count += 1
+        elif dns_ms is not None and dns_ms >= 0.0:
+            self.dns_latencies.append(float(dns_ms))
 
         if ping_lost or ping_ms is None:
             self.loss_count += 1
@@ -179,6 +231,14 @@ class _ActiveMinuteBuffer:
         else:
             idle_jitter_avg = None
 
+        lan_ping_median = round(_median(sorted(self.lan_pings)), 2) if self.lan_pings else None
+        if self.dns_latencies:
+            sorted_d = sorted(self.dns_latencies)
+            dns_median = round(_median(sorted_d), 2)
+            dns_p95 = round(_percentile(sorted_d, 0.95), 2)
+        else:
+            dns_median = dns_p95 = None
+
         return PingHistoryBucket(
             bucket_ts=self.bucket_ts,
             endpoint=self.endpoint,
@@ -196,6 +256,10 @@ class _ActiveMinuteBuffer:
             idle_jitter_avg=idle_jitter_avg,
             avg_util_pct=avg_util_pct,
             bucket_seconds=60,
+            lan_ping_median=lan_ping_median,
+            dns_median=dns_median,
+            dns_p95=dns_p95,
+            dns_fail_count=self.dns_fail_count,
         )
 
 
@@ -220,6 +284,10 @@ class PingHistoryStore:
         self._conn: sqlite3.Connection | None = None
         self._active: _ActiveMinuteBuffer | None = None
         self._last_prune_ts: float = 0.0
+        self._open_event_id: int | None = None
+        self._open_event_status: str = ""
+        self._open_event_tag: str = ""
+        self._open_event_reason: str = ""
 
         if self._enabled:
             self._ensure_open_locked()
@@ -276,6 +344,7 @@ class PingHistoryStore:
 
             if was_enabled and not new_enabled:
                 self._flush_active_locked(min_samples=5)
+                self._close_open_event_locked(int(time.time()))
                 self._enabled = False
                 self._close_locked()
                 return
@@ -318,6 +387,10 @@ class PingHistoryStore:
                     idle_ping_median  REAL,
                     idle_jitter_avg   REAL,
                     avg_util_pct      REAL    NOT NULL DEFAULT 0.0,
+                    lan_ping_median   REAL,
+                    dns_median        REAL,
+                    dns_p95           REAL,
+                    dns_fail_count    INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (bucket_ts, endpoint)
                 )
                 """
@@ -343,12 +416,56 @@ class PingHistoryStore:
                     idle_ping_median  REAL,
                     idle_jitter_avg   REAL,
                     avg_util_pct      REAL    NOT NULL DEFAULT 0.0,
+                    lan_ping_median   REAL,
+                    dns_median        REAL,
+                    dns_p95           REAL,
+                    dns_fail_count    INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (bucket_ts, endpoint)
                 )
                 """
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ping_hourly_ts ON ping_hourly_stats(bucket_ts)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS health_events (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    start_ts   INTEGER NOT NULL,
+                    end_ts     INTEGER,
+                    status     TEXT    NOT NULL,
+                    short_tag  TEXT    NOT NULL DEFAULT '',
+                    reason     TEXT    NOT NULL DEFAULT '',
+                    lan_ok     INTEGER,
+                    ipv4_ok    INTEGER,
+                    ipv6_ok    INTEGER,
+                    dns_ok     INTEGER
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_health_events_start ON health_events(start_ts)"
+            )
+
+            # Backward-compatible schema migration for existing DBs
+            extra_cols = (
+                ("lan_ping_median", "REAL"),
+                ("dns_median", "REAL"),
+                ("dns_p95", "REAL"),
+                ("dns_fail_count", "INTEGER NOT NULL DEFAULT 0"),
+            )
+            for table in ("ping_minute_stats", "ping_hourly_stats"):
+                existing = {
+                    str(r["name"])
+                    for r in conn.execute(f"PRAGMA table_info({table})").fetchall()
+                }
+                for col_name, col_def in extra_cols:
+                    if col_name not in existing:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
+            # Close any dangling open events left behind by an ungraceful process termination
+            conn.execute(
+                "UPDATE health_events SET end_ts = start_ts WHERE end_ts IS NULL"
             )
             conn.commit()
             self._conn = conn
@@ -372,6 +489,7 @@ class PingHistoryStore:
         with self._lock:
             if self._enabled:
                 self._flush_active_locked(min_samples=5)
+                self._close_open_event_locked(int(time.time()))
             self._close_locked()
 
     def flush(self, min_samples: int = 5) -> None:
@@ -390,8 +508,9 @@ class PingHistoryStore:
                     bucket_ts, endpoint, sample_count, loss_count,
                     ping_min, ping_median, ping_p95, ping_max,
                     jitter_avg, jitter_p95, jitter_max,
-                    idle_samples, idle_ping_median, idle_jitter_avg, avg_util_pct
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    idle_samples, idle_ping_median, idle_jitter_avg, avg_util_pct,
+                    lan_ping_median, dns_median, dns_p95, dns_fail_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     bucket.bucket_ts,
@@ -409,6 +528,10 @@ class PingHistoryStore:
                     bucket.idle_ping_median,
                     bucket.idle_jitter_avg,
                     bucket.avg_util_pct,
+                    bucket.lan_ping_median,
+                    bucket.dns_median,
+                    bucket.dns_p95,
+                    bucket.dns_fail_count,
                 ),
             )
             self._conn.commit()
@@ -432,6 +555,9 @@ class PingHistoryStore:
         ping_lost: bool,
         line_utilization: float,
         endpoint: str,
+        lan_ping_ms: float | None = None,
+        dns_ms: float | None = None,
+        dns_ok: bool | None = None,
         now_ts: float | None = None,
     ) -> None:
         """Record one 1-second measurement tick into the active 1-minute bucket."""
@@ -458,7 +584,99 @@ class PingHistoryStore:
                 jitter_ms,
                 ping_lost=ping_lost,
                 line_utilization=line_utilization,
+                lan_ping_ms=lan_ping_ms,
+                dns_ms=dns_ms,
+                dns_ok=dns_ok,
             )
+
+    def _close_open_event_locked(self, end_ts: int) -> None:
+        if self._open_event_id is None or self._conn is None:
+            self._open_event_id = None
+            self._open_event_status = ""
+            self._open_event_tag = ""
+            self._open_event_reason = ""
+            return
+        try:
+            self._conn.execute(
+                "UPDATE health_events SET end_ts = ? WHERE id = ? AND end_ts IS NULL",
+                (int(end_ts), self._open_event_id),
+            )
+            self._conn.commit()
+        except sqlite3.Error as exc:
+            logger.warning("Failed to close open health event: %s", exc)
+        finally:
+            self._open_event_id = None
+            self._open_event_status = ""
+            self._open_event_tag = ""
+            self._open_event_reason = ""
+
+    def record_health_status(
+        self,
+        status: str,
+        *,
+        short_tag: str = "",
+        reason: str = "",
+        lan_ok: bool | None = None,
+        ipv4_ok: bool | None = None,
+        ipv6_ok: bool | None = None,
+        dns_ok: bool | None = None,
+        now_ts: float | None = None,
+    ) -> None:
+        """Record state transitions in health_events (only writes when status changes)."""
+        st = (status or "").strip().lower()
+        if not st or st == "unknown":
+            return
+        ts = int(time.time() if now_ts is None else now_ts)
+
+        def _bool_int(v: bool | None) -> int | None:
+            return None if v is None else (1 if v else 0)
+
+        with self._lock:
+            if not self._enabled:
+                return
+            if st == "stable":
+                if self._open_event_id is not None:
+                    self._close_open_event_locked(ts)
+                return
+
+            if (
+                self._open_event_id is not None
+                and self._open_event_status == st
+                and self._open_event_tag == short_tag
+            ):
+                return
+
+            if self._open_event_id is not None:
+                self._close_open_event_locked(ts)
+
+            if not self._ensure_open_locked() or self._conn is None:
+                return
+            try:
+                cur = self._conn.execute(
+                    """
+                    INSERT INTO health_events (
+                        start_ts, end_ts, status, short_tag, reason,
+                        lan_ok, ipv4_ok, ipv6_ok, dns_ok
+                    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ts,
+                        st,
+                        short_tag,
+                        reason,
+                        _bool_int(lan_ok),
+                        _bool_int(ipv4_ok),
+                        _bool_int(ipv6_ok),
+                        _bool_int(dns_ok),
+                    ),
+                )
+                self._conn.commit()
+                self._open_event_id = cur.lastrowid
+                self._open_event_status = st
+                self._open_event_tag = short_tag
+                self._open_event_reason = reason
+            except sqlite3.Error as exc:
+                logger.warning("Failed to record health event: %s", exc)
 
     def rollup_and_prune(self, now_ts: float | None = None) -> None:
         """Roll up completed hours into hourly archive and prune expired records."""
@@ -494,7 +712,11 @@ class PingHistoryStore:
                     idle_samples,
                     idle_ping_median,
                     idle_jitter_avg,
-                    avg_util_pct
+                    avg_util_pct,
+                    lan_ping_median,
+                    dns_median,
+                    dns_p95,
+                    dns_fail_count
                 FROM ping_minute_stats
                 WHERE bucket_ts < ?
                 ORDER BY hour_ts ASC, endpoint ASC, bucket_ts ASC
@@ -514,8 +736,9 @@ class PingHistoryStore:
                         bucket_ts, endpoint, sample_count, loss_count,
                         ping_min, ping_median, ping_p95, ping_max,
                         jitter_avg, jitter_p95, jitter_max,
-                        idle_samples, idle_ping_median, idle_jitter_avg, avg_util_pct
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        idle_samples, idle_ping_median, idle_jitter_avg, avg_util_pct,
+                        lan_ping_median, dns_median, dns_p95, dns_fail_count
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         agg.bucket_ts,
@@ -533,6 +756,10 @@ class PingHistoryStore:
                         agg.idle_ping_median,
                         agg.idle_jitter_avg,
                         agg.avg_util_pct,
+                        agg.lan_ping_median,
+                        agg.dns_median,
+                        agg.dns_p95,
+                        agg.dns_fail_count,
                     ),
                 )
 
@@ -543,11 +770,15 @@ class PingHistoryStore:
                 (detail_cutoff,),
             )
 
-            # 3. Prune 1-hour archive table only if retention_days > 0 (0 = unlimited)
+            # 3. Prune 1-hour archive & closed health events if retention_days > 0 (0 = unlimited)
             if self._retention_days > 0:
                 hourly_cutoff = int(now_ts) - (self._retention_days * 86400)
                 self._conn.execute(
                     "DELETE FROM ping_hourly_stats WHERE bucket_ts < ?",
+                    (hourly_cutoff,),
+                )
+                self._conn.execute(
+                    "DELETE FROM health_events WHERE start_ts < ? AND end_ts IS NOT NULL",
                     (hourly_cutoff,),
                 )
 
@@ -574,6 +805,10 @@ class PingHistoryStore:
             idle_jitter_avg=row["idle_jitter_avg"],
             avg_util_pct=float(row["avg_util_pct"]),
             bucket_seconds=bucket_seconds,
+            lan_ping_median=row["lan_ping_median"],
+            dns_median=row["dns_median"],
+            dns_p95=row["dns_p95"],
+            dns_fail_count=int(row["dns_fail_count"] or 0),
         )
 
     @staticmethod
@@ -600,6 +835,10 @@ class PingHistoryStore:
 
         idle_p_meds: list[float] = []
         idle_j_avgs: list[tuple[float, int]] = []
+        lan_meds: list[float] = []
+        dns_meds: list[float] = []
+        dns_p95s: list[float] = []
+        total_dns_fails = 0
 
         for r in rows:
             if isinstance(r, PingHistoryBucket):
@@ -610,6 +849,7 @@ class PingHistoryStore:
                 isc = r.idle_samples
                 ipmed, ijavg = r.idle_ping_median, r.idle_jitter_avg
                 util = r.avg_util_pct
+                lmed, dmed, dp95, dfail = r.lan_ping_median, r.dns_median, r.dns_p95, r.dns_fail_count
             else:
                 sc = int(r["sample_count"])
                 lc = int(r["loss_count"])
@@ -618,10 +858,15 @@ class PingHistoryStore:
                 isc = int(r["idle_samples"])
                 ipmed, ijavg = r["idle_ping_median"], r["idle_jitter_avg"]
                 util = float(r["avg_util_pct"])
+                lmed = r["lan_ping_median"]
+                dmed = r["dns_median"]
+                dp95 = r["dns_p95"]
+                dfail = int(r["dns_fail_count"] or 0)
 
             total_samples += sc
             total_losses += lc
             total_idle += isc
+            total_dns_fails += dfail
             util_weighted += util * sc
             valid_sc = max(1, sc - lc)
 
@@ -645,6 +890,12 @@ class PingHistoryStore:
                 idle_p_meds.append(float(ipmed))
             if ijavg is not None and isc > 0:
                 idle_j_avgs.append((float(ijavg), isc))
+            if lmed is not None:
+                lan_meds.append(float(lmed))
+            if dmed is not None:
+                dns_meds.append(float(dmed))
+            if dp95 is not None:
+                dns_p95s.append(float(dp95))
 
         avg_util = round(util_weighted / total_samples, 1) if total_samples > 0 else 0.0
 
@@ -668,6 +919,10 @@ class PingHistoryStore:
         else:
             idle_jitter_avg = None
 
+        lan_ping_median = round(_median(sorted(lan_meds)), 2) if lan_meds else None
+        dns_median = round(_median(sorted(dns_meds)), 2) if dns_meds else None
+        dns_p95 = round(_percentile(sorted(dns_p95s), 0.95), 2) if dns_p95s else None
+
         return PingHistoryBucket(
             bucket_ts=bucket_ts,
             endpoint=endpoint,
@@ -685,6 +940,10 @@ class PingHistoryStore:
             idle_jitter_avg=idle_jitter_avg,
             avg_util_pct=avg_util,
             bucket_seconds=bucket_seconds,
+            lan_ping_median=lan_ping_median,
+            dns_median=dns_median,
+            dns_p95=dns_p95,
+            dns_fail_count=total_dns_fails,
         )
 
     def _fetch_raw_buckets_locked(
@@ -782,6 +1041,10 @@ class PingHistoryStore:
                         idle_jitter_avg=b.idle_jitter_avg,
                         avg_util_pct=b.avg_util_pct,
                         bucket_seconds=b.bucket_seconds,
+                        lan_ping_median=b.lan_ping_median,
+                        dns_median=b.dns_median,
+                        dns_p95=b.dns_p95,
+                        dns_fail_count=b.dns_fail_count,
                     )
                 )
             else:
@@ -804,6 +1067,10 @@ class PingHistoryStore:
                         idle_jitter_avg=None,
                         avg_util_pct=b.avg_util_pct,
                         bucket_seconds=b.bucket_seconds,
+                        lan_ping_median=b.lan_ping_median,
+                        dns_median=b.dns_median,
+                        dns_p95=b.dns_p95,
+                        dns_fail_count=b.dns_fail_count,
                     )
                 )
         return filtered
@@ -1048,6 +1315,10 @@ class PingHistoryStore:
                     "idle_ping_median_ms",
                     "idle_jitter_avg_ms",
                     "avg_utilization_pct",
+                    "lan_ping_median_ms",
+                    "dns_median_ms",
+                    "dns_p95_ms",
+                    "dns_fail_count",
                 ]
             )
             for b in buckets:
@@ -1071,14 +1342,163 @@ class PingHistoryStore:
                         b.idle_ping_median if b.idle_ping_median is not None else "",
                         b.idle_jitter_avg if b.idle_jitter_avg is not None else "",
                         b.avg_util_pct,
+                        b.lan_ping_median if b.lan_ping_median is not None else "",
+                        b.dns_median if b.dns_median is not None else "",
+                        b.dns_p95 if b.dns_p95 is not None else "",
+                        b.dns_fail_count,
                     ]
                 )
         return len(buckets)
+
+    def query_health_events(
+        self,
+        hours: int | None,
+        *,
+        severe_only: bool = False,
+        limit: int = 200,
+        now_ts: float | None = None,
+    ) -> tuple[list[HealthEvent], HealthChronicleSummary]:
+        """Query recorded health events and availability summary for the requested window."""
+        now = int(time.time() if now_ts is None else now_ts)
+        with self._lock:
+            if not self.db_exists():
+                return [], HealthChronicleSummary()
+            if not self._ensure_open_locked() or self._conn is None:
+                return [], HealthChronicleSummary()
+
+            start_ts = 0 if hours is None else max(0, now - max(1, int(hours)) * 3600)
+            try:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM health_events
+                    WHERE (end_ts IS NULL OR end_ts >= ?) AND start_ts <= ?
+                    ORDER BY start_ts DESC
+                    LIMIT ?
+                    """,
+                    (start_ts, now, max(1, int(limit))),
+                ).fetchall()
+
+                # Estimate monitored span from recorded buckets in the same window
+                use_hourly = hours is None or int(hours) > (DETAIL_RETENTION_DAYS * 24)
+                raw_buckets = self._fetch_raw_buckets_locked(
+                    start_ts, now, endpoint=None, use_hourly=use_hourly
+                )
+                monitored_sec = sum(b.bucket_seconds for b in raw_buckets)
+            except sqlite3.Error as exc:
+                logger.warning("Failed to query health events: %s", exc)
+                return [], HealthChronicleSummary()
+
+        def _int_bool(v: object) -> bool | None:
+            return None if v is None else bool(int(v))
+
+        all_events = [
+            HealthEvent(
+                id=int(r["id"]),
+                start_ts=int(r["start_ts"]),
+                end_ts=int(r["end_ts"]) if r["end_ts"] is not None else None,
+                status=str(r["status"]),
+                short_tag=str(r["short_tag"] or ""),
+                reason=str(r["reason"] or ""),
+                lan_ok=_int_bool(r["lan_ok"]),
+                ipv4_ok=_int_bool(r["ipv4_ok"]),
+                ipv6_ok=_int_bool(r["ipv6_ok"]),
+                dns_ok=_int_bool(r["dns_ok"]),
+            )
+            for r in rows
+        ]
+
+        severe_statuses = {"offline", "zombie_wan", "dns_error", "lan_error"}
+        outage_statuses = {"offline", "zombie_wan", "lan_error"}
+
+        # Compute downtime & uptime across all events overlapping the window
+        total_downtime = 0
+        outage_count = 0
+        for ev in all_events:
+            if ev.status in outage_statuses:
+                outage_count += 1
+            if ev.status in severe_statuses:
+                ev_start = max(start_ts, ev.start_ts)
+                ev_end = min(now, ev.end_ts if ev.end_ts is not None else now)
+                if ev_end > ev_start:
+                    total_downtime += ev_end - ev_start
+
+        if monitored_sec <= 0 and all_events:
+            monitored_sec = max(total_downtime, (now - start_ts) if start_ts > 0 else total_downtime)
+        effective_monitored = max(monitored_sec, total_downtime)
+        if effective_monitored > 0:
+            uptime_pct = round(max(0.0, min(100.0, (1.0 - (total_downtime / effective_monitored)) * 100.0)), 2)
+        else:
+            uptime_pct = 100.0
+
+        filtered = [ev for ev in all_events if (not severe_only or ev.status in severe_statuses)]
+        summary = HealthChronicleSummary(
+            uptime_pct=uptime_pct,
+            total_events=len(filtered),
+            outage_events=outage_count,
+            total_downtime_sec=total_downtime,
+            monitored_sec=effective_monitored,
+        )
+        return filtered, summary
+
+    def export_events_csv(
+        self,
+        target_path: Path,
+        hours: int | None,
+        *,
+        severe_only: bool = False,
+        now_ts: float | None = None,
+    ) -> int:
+        """Export recorded health events to a UTF-8 semicolon-delimited CSV file."""
+        now = int(time.time() if now_ts is None else now_ts)
+        events, _ = self.query_health_events(hours, severe_only=severe_only, limit=10_000, now_ts=now)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        with target_path.open("w", encoding="utf-8-sig", newline="") as fh:
+            writer = csv.writer(fh, delimiter=";")
+            writer.writerow(
+                [
+                    "start_iso",
+                    "end_iso",
+                    "duration_seconds",
+                    "status",
+                    "short_tag",
+                    "reason",
+                    "lan_ok",
+                    "ipv4_ok",
+                    "ipv6_ok",
+                    "dns_ok",
+                ]
+            )
+            for ev in events:
+                s_iso = datetime.fromtimestamp(ev.start_ts).isoformat(timespec="seconds")
+                e_iso = (
+                    datetime.fromtimestamp(ev.end_ts).isoformat(timespec="seconds")
+                    if ev.end_ts is not None
+                    else "laufend"
+                )
+                writer.writerow(
+                    [
+                        s_iso,
+                        e_iso,
+                        ev.duration_seconds(now),
+                        ev.status,
+                        ev.short_tag,
+                        ev.reason,
+                        "" if ev.lan_ok is None else ev.lan_ok,
+                        "" if ev.ipv4_ok is None else ev.ipv4_ok,
+                        "" if ev.ipv6_ok is None else ev.ipv6_ok,
+                        "" if ev.dns_ok is None else ev.dns_ok,
+                    ]
+                )
+        return len(events)
 
     def delete_database(self) -> None:
         """Close the DB, discard active buffer, and remove all SQLite files from disk."""
         with self._lock:
             self._active = None
+            self._open_event_id = None
+            self._open_event_status = ""
+            self._open_event_tag = ""
+            self._open_event_reason = ""
             self._close_locked()
             for suffix in ("", "-wal", "-shm"):
                 p = Path(f"{self._db_path}{suffix}")

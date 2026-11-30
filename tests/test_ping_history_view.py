@@ -51,10 +51,22 @@ class TestPingHistoryView(unittest.TestCase):
             t1 = now - 600
             t2 = now - 120
             for i in range(5):
-                store.record_sample(12.0, 1.0, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", now_ts=t1 + i)
+                store.record_sample(
+                    12.0,
+                    1.0,
+                    ping_lost=False,
+                    line_utilization=0.1,
+                    endpoint="1.1.1.1",
+                    lan_ping_ms=1.1,
+                    dns_ms=15.0,
+                    dns_ok=True,
+                    now_ts=t1 + i,
+                )
             for i in range(5):
                 store.record_sample(None, 0.0, ping_lost=True, line_utilization=0.1, endpoint="1.1.1.1", now_ts=t2 + i)
             store.flush(min_samples=1)
+            store.record_health_status("dns_error", short_tag="DNS-Störung", reason="Timeout", dns_ok=False, now_ts=t1)
+            store.record_health_status("stable", now_ts=t1 + 60)
 
             dlg = InternetHealthDialog(cfg, ping_history=store, initial_tab=InternetHealthDialog.TAB_HISTORY)
             try:
@@ -69,12 +81,20 @@ class TestPingHistoryView(unittest.TestCase):
                     self.assertIn("12,0 ms", dlg.history_tab._kpi_ping_val.text())
                     self.assertIn("50,00 %", dlg.history_tab._kpi_loss_val.text())
 
-                    # Toggle idle-only filter and paint
+                    # Toggle idle-only & DNS overlay and paint
+                    dlg.history_tab.chk_show_dns.setChecked(True)
                     dlg.history_tab.chk_idle_only.setChecked(True)
                     _app.processEvents()
                     dlg.history_tab.graph_widget.repaint()
                     dlg.history_tab.hourly_widget.repaint()
                     _app.processEvents()
+
+                    # Switch to Chronicle subview (Option A) and verify narrow-width compatibility
+                    dlg.history_tab.btn_view_events.click()
+                    _app.processEvents()
+                    self.assertEqual(dlg.history_tab.view_stack.currentIndex(), 1)
+                    self.assertEqual(dlg.history_tab._ev_count_val.text(), "1")
+                    self.assertLessEqual(dlg.history_tab.minimumSizeHint().width(), 460)
 
                     dlg.close()
             finally:

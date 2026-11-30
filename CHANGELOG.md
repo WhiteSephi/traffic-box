@@ -4,7 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
-## [1.2.2] - 2026-11-30
+## [1.3.0] - 2026-11-30
+### Added
+- **LAN-Ping, DNS-Latenz & Störungs-Chronik in der Langzeitstatistik (`src/api/ping_history.py`, `src/ui/ping_history_view.py`):**
+  - Erfasst automatisch **LAN-/Gateway-Ping**, **DNS-Antwortzeit** (inkl. Fehlerzähler) und eine ereignisbasierte **Störungs-Chronik** (`health_events` mit Start-/Endzeit, Dauer, Status-Tag, Ursache und **Verfügbarkeit in %**) in `ping_history.db` (bestehende Datenbanken werden automatisch per `ALTER TABLE` erweitert).
+  - Neue Segment-Umschaltung im Tab **„Langzeitstatistik“**: **„Verlauf & Profil“** (mit optionalen Overlays für *LAN-Ping* und *DNS-Latenz*) und **„Störungs-Chronik“** (inkl. *Nur Ausfälle & DNS*-Filter und eigenem *Chronik-CSV*-Export).
 ### Changed
 - **Langzeitstatistik (`src/config.py`, `src/api/ping_history.py`, `src/ui/settings_dlg.py`):**
   - Standard-Aufbewahrungsdauer der Ping- & Jitter-Langzeitstatistik von 2 Jahren (730 Tagen) auf **90 Tage** geändert (weiterhin umstellbar auf 1 Jahr, 2 Jahre oder Unbegrenzt).

@@ -222,18 +222,6 @@ class PollingWorker(QObject):
                 enabled=self.config.enable_ping_history,
                 retention_days=self.config.ping_history_retention_days,
             )
-            if (
-                self.config.enable_ping_graph
-                and self.config.enable_ping_history
-                and not self._stopped
-            ):
-                self.ping_history.record_sample(
-                    ping_val,
-                    jitter_val,
-                    ping_lost=sample.ping_lost,
-                    line_utilization=line_util,
-                    endpoint=self.config.ping_endpoint,
-                )
 
             if self.config.enable_internet_health and not self._stopped:
                 self.internet_health.configure(
@@ -258,6 +246,37 @@ class PollingWorker(QObject):
                     if snapshot.dns_ip:
                         sample.active_dns_ip = snapshot.dns_ip
                     sample.dns_ms = snapshot.dns_ms if snapshot.dns_ok else None
+
+            if (
+                self.config.enable_ping_graph
+                and self.config.enable_ping_history
+                and not self._stopped
+            ):
+                self.ping_history.record_sample(
+                    ping_val,
+                    jitter_val,
+                    ping_lost=sample.ping_lost,
+                    line_utilization=line_util,
+                    endpoint=self.config.ping_endpoint,
+                    lan_ping_ms=sample.health.lan_ping_ms,
+                    dns_ms=sample.dns_ms,
+                    dns_ok=sample.health.dns_ok,
+                )
+            if (
+                self.config.enable_internet_health
+                and self.config.enable_ping_history
+                and not self._stopped
+            ):
+                h = sample.health
+                self.ping_history.record_health_status(
+                    h.status.value,
+                    short_tag=h.short_tag,
+                    reason=h.reason,
+                    lan_ok=h.lan_ok,
+                    ipv4_ok=h.ipv4_ok,
+                    ipv6_ok=h.ipv6_ok,
+                    dns_ok=h.dns_ok,
+                )
 
             if not self._stopped:
                 self.sample_ready.emit(sample)

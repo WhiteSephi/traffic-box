@@ -756,7 +756,7 @@ class SettingsDialog(QDialog):
 
         self.chk_ping_history = QCheckBox("Langzeitmessung aktivieren")
         self.chk_ping_history.setToolTip(
-            "Speichert 1-Minuten-Statistiken lokal in ping_history.db (wird erst bei Aktivierung angelegt)."
+            "Speichert Ping, Jitter, LAN-Ping, DNS-Latenz und Störungs-Chronik lokal in ping_history.db (wird erst bei Aktivierung angelegt)."
         )
         self.chk_ping_history.toggled.connect(lambda _chk: self._update_ping_history_meta())
 
@@ -1296,7 +1296,7 @@ class SettingsDialog(QDialog):
 
         self.lbl_ping_history_info.setText(
             f"{status_txt}\n"
-            "Verdichtung: 30 Tage im 1-Minuten-Detail, ab Tag 31 automatisch als 1-Stunden-Archiv."
+            "Erfasst Ping, Jitter, LAN-Ping, DNS-Latenz & Störungs-Chronik (30 Tage 1-Min-Detail, danach 1-Std-Archiv)."
         )
         self.btn_open_ping_history.setEnabled(
             self._on_open_ping_history is not None and (enabled or has_db)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -166,3 +167,100 @@ class TestPingHistoryStore(unittest.TestCase):
         spec_text = spec_path.read_text(encoding="utf-8")
         self.assertNotIn("'sqlite3'", spec_text)
         self.assertNotIn("'_sqlite3'", spec_text)
+
+    def test_schema_migration_and_lan_dns_rollup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ping_history.db"
+            # Create legacy v1.2.1 database without lan/dns columns or health_events table
+            conn = sqlite3.connect(str(db_path))
+            conn.execute(
+                """
+                CREATE TABLE ping_minute_stats (
+                    bucket_ts INTEGER NOT NULL, endpoint TEXT NOT NULL,
+                    sample_count INTEGER NOT NULL, loss_count INTEGER NOT NULL,
+                    ping_min REAL, ping_median REAL, ping_p95 REAL, ping_max REAL,
+                    jitter_avg REAL, jitter_p95 REAL, jitter_max REAL,
+                    idle_samples INTEGER NOT NULL DEFAULT 0,
+                    idle_ping_median REAL, idle_jitter_avg REAL,
+                    avg_util_pct REAL NOT NULL DEFAULT 0.0,
+                    PRIMARY KEY (bucket_ts, endpoint)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE ping_hourly_stats (
+                    bucket_ts INTEGER NOT NULL, endpoint TEXT NOT NULL,
+                    sample_count INTEGER NOT NULL, loss_count INTEGER NOT NULL,
+                    ping_min REAL, ping_median REAL, ping_p95 REAL, ping_max REAL,
+                    jitter_avg REAL, jitter_p95 REAL, jitter_max REAL,
+                    idle_samples INTEGER NOT NULL DEFAULT 0,
+                    idle_ping_median REAL, idle_jitter_avg REAL,
+                    avg_util_pct REAL NOT NULL DEFAULT 0.0,
+                    PRIMARY KEY (bucket_ts, endpoint)
+                )
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            now = int(time.time())
+            old_ts = ((now - 7200) // 60) * 60
+            store = PingHistoryStore(db_path=db_path, enabled=True, retention_days=90)
+            try:
+                for i in range(6):
+                    store.record_sample(
+                        15.0,
+                        1.0,
+                        ping_lost=False,
+                        line_utilization=0.1,
+                        endpoint="1.1.1.1",
+                        lan_ping_ms=1.1,
+                        dns_ms=18.0 if i < 5 else None,
+                        dns_ok=(i < 5),
+                        now_ts=old_ts + i,
+                    )
+                store.flush(min_samples=1)
+                store.rollup_and_prune(now_ts=now)
+
+                buckets, _ = store.query_range(None, now_ts=now)
+                self.assertEqual(len(buckets), 1)
+                self.assertEqual(buckets[0].lan_ping_median, 1.1)
+                self.assertEqual(buckets[0].dns_median, 18.0)
+                self.assertEqual(buckets[0].dns_fail_count, 1)
+            finally:
+                store.close()
+
+    def test_health_events_transitions_uptime_and_csv_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ping_history.db"
+            ev_csv = Path(tmp) / "events.csv"
+            now = int(time.time())
+            base = ((now - 600) // 60) * 60
+            store = PingHistoryStore(db_path=db_path, enabled=True, retention_days=90)
+            try:
+                for i in range(10):
+                    store.record_sample(14.0, 1.0, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", now_ts=base + i * 60)
+                store.flush(min_samples=1)
+
+                # Degraded -> Offline -> Stable
+                store.record_health_status("degraded", short_tag="Hoher Ping", reason="Latenz", now_ts=base + 60)
+                store.record_health_status("degraded", short_tag="Hoher Ping", reason="Latenz", now_ts=base + 70)
+                store.record_health_status("offline", short_tag="Offline", reason="Kein Internet", lan_ok=True, ipv4_ok=False, now_ts=base + 120)
+                store.record_health_status("stable", short_tag="Stabil", reason="OK", now_ts=base + 240)
+
+                all_ev, summary_all = store.query_health_events(24, severe_only=False, now_ts=now)
+                self.assertEqual(len(all_ev), 2)
+                self.assertEqual(summary_all.outage_events, 1)
+                self.assertEqual(summary_all.total_downtime_sec, 120)
+                self.assertLess(summary_all.uptime_pct, 100.0)
+
+                sev_ev, _ = store.query_health_events(24, severe_only=True, now_ts=now)
+                self.assertEqual(len(sev_ev), 1)
+                self.assertEqual(sev_ev[0].status, "offline")
+
+                written = store.export_events_csv(ev_csv, 24, now_ts=now)
+                self.assertEqual(written, 2)
+                self.assertIn("Kein Internet", ev_csv.read_text(encoding="utf-8-sig"))
+            finally:
+                store.close()
