@@ -280,8 +280,22 @@ class PingHistoryTab(QWidget):
         filter_row.addWidget(self.btn_delete_db)
         chart_lay.addLayout(filter_row)
 
+        # 4 KPI Cards (2x2 grid so narrow dialog widths never clip horizontally)
+        kpi_grid = QGridLayout()
+        kpi_grid.setSpacing(6)
+        kpi_grid.setColumnStretch(0, 1)
+        kpi_grid.setColumnStretch(1, 1)
+        self._kpi_ping_val, self._kpi_ping_sub = self._make_kpi_card(kpi_grid, 0, 0, "Median Ping")
+        self._kpi_p95_val, self._kpi_p95_sub = self._make_kpi_card(kpi_grid, 0, 1, "Ping p95 (Spitzen)")
+        self._kpi_jit_val, self._kpi_jit_sub = self._make_kpi_card(kpi_grid, 1, 0, "Ø Jitter")
+        self._kpi_loss_val, self._kpi_loss_sub = self._make_kpi_card(kpi_grid, 1, 1, "Paketverlust")
+        chart_lay.addLayout(kpi_grid)
+
+        # Overlay pills directly above the graph
         overlay_row = QHBoxLayout()
         overlay_row.setSpacing(6)
+        lbl_overlays = QLabel("Overlays:")
+        lbl_overlays.setStyleSheet("color: #94A3B8; font-size: 8pt;")
         self.chk_show_lan = QPushButton("— LAN-Ping")
         self.chk_show_lan.setCheckable(True)
         self.chk_show_lan.setChecked(True)
@@ -308,21 +322,11 @@ class PingHistoryTab(QWidget):
         self.chk_show_dns.setToolTip("Zeichnet die gemessene DNS-Antwortzeit gepunktet im Graph ein.")
         self.chk_show_dns.toggled.connect(lambda _chk: self.refresh_data())
 
+        overlay_row.addWidget(lbl_overlays)
         overlay_row.addWidget(self.chk_show_lan)
         overlay_row.addWidget(self.chk_show_dns)
         overlay_row.addStretch(1)
         chart_lay.addLayout(overlay_row)
-
-        # 4 KPI Cards (2x2 grid so narrow dialog widths never clip horizontally)
-        kpi_grid = QGridLayout()
-        kpi_grid.setSpacing(6)
-        kpi_grid.setColumnStretch(0, 1)
-        kpi_grid.setColumnStretch(1, 1)
-        self._kpi_ping_val, self._kpi_ping_sub = self._make_kpi_card(kpi_grid, 0, 0, "Median Ping")
-        self._kpi_p95_val, self._kpi_p95_sub = self._make_kpi_card(kpi_grid, 0, 1, "Ping p95 (Spitzen)")
-        self._kpi_jit_val, self._kpi_jit_sub = self._make_kpi_card(kpi_grid, 1, 0, "Ø Jitter")
-        self._kpi_loss_val, self._kpi_loss_sub = self._make_kpi_card(kpi_grid, 1, 1, "Paketverlust")
-        chart_lay.addLayout(kpi_grid)
 
         # Main Dual Chart
         self.graph_widget = PingHistoryGraphWidget(self.config, self)

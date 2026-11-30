@@ -4,6 +4,13 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.3.3] - 2026-11-30
+### Changed
+- **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_charts.py`, `src/ui/ping_history_view.py`):**
+  - Kompakte, farbcodierte **Inline-Legende** oben rechts im Ping- und Jitter-Diagramm ergänzt (`Ping`, `Min–p95`-Korridor, `Ø`-Referenzlinie, `LAN`, `DNS`, `Verlust`, `Ø Jitter`).
+  - **Farbige Indikatoren** im Hover-Tooltip des Diagramms hinzugefügt, damit jede Kennzahl direkt ihrer Linie zugeordnet werden kann.
+  - Overlay-Umschalter (*LAN-Ping*, *DNS-Latenz*) direkt zwischen KPI-Karten und Diagramm platziert.
+
 ## [1.3.2] - 2026-11-30
 ### Changed
 - **Interne Modularisierung (Code-Struktur):**

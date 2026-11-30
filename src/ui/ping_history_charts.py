@@ -323,6 +323,31 @@ class PingHistoryGraphWidget(QWidget):
                 jit_fill,
             )
 
+        # Inline legends (drawn after curves/bars so spikes never obscure them)
+        ping_legend: list[tuple[str, QColor, Qt.PenStyle | None, str]] = [
+            ("line", ping_col, Qt.PenStyle.SolidLine, "Ping"),
+            ("band", band_col, None, "Min–p95"),
+        ]
+        if self._overall_median_ms is not None:
+            ping_legend.append(
+                ("line", QColor(255, 255, 255, 160), Qt.PenStyle.DashLine, f"Ø {_fmt_ms(self._overall_median_ms)}")
+            )
+        if self._show_lan:
+            ping_legend.append(("line", QColor("#BB86FC"), Qt.PenStyle.SolidLine, "LAN"))
+        if self._show_dns:
+            ping_legend.append(("line", QColor("#00E676"), Qt.PenStyle.DotLine, "DNS"))
+        if any(b.loss_count > 0 for b in self._buckets):
+            ping_legend.append(("dot", QColor("#FF5252"), None, "Verlust"))
+
+        self._draw_inline_legend(painter, ping_rect, ping_legend, font_sm, left_reserved=48.0)
+        self._draw_inline_legend(
+            painter,
+            jit_rect,
+            [("bar", jit_fill, None, "Ø Jitter")],
+            font_sm,
+            left_reserved=54.0,
+        )
+
         # X-axis timestamps
         painter.setPen(QColor("#94A3B8"))
         fmt = "%H:%M" if (self._hours is not None and self._hours <= 48) else "%d.%m. %H:%M"
@@ -351,22 +376,35 @@ class PingHistoryGraphWidget(QWidget):
             painter.drawLine(QPointF(hx, ping_rect.top()), QPointF(hx, jit_rect.bottom()))
 
             ts_str = datetime.fromtimestamp(hb.bucket_ts).strftime("%d.%m.%Y %H:%M")
-            extra_parts: list[str] = []
-            if hb.lan_ping_median is not None:
-                extra_parts.append(f"LAN: {_fmt_ms(hb.lan_ping_median)}")
-            if hb.dns_median is not None:
-                extra_parts.append(f"DNS: {_fmt_ms(hb.dns_median)}")
-            lines = [
-                f"{ts_str} ({hb.endpoint})",
-                f"Ping: {_fmt_ms(hb.ping_median)} (Min {_fmt_ms(hb.ping_min)} / p95 {_fmt_ms(hb.ping_p95)})",
-                f"Jitter: {_fmt_ms(hb.jitter_avg)} (p95 {_fmt_ms(hb.jitter_p95)})",
-                f"Verlust: {hb.loss_pct:.1f} % ({hb.loss_count}/{hb.sample_count}) • Last: {hb.avg_util_pct:.0f} %",
+            tooltip_rows: list[tuple[QColor | None, str]] = [
+                (None, f"{ts_str} ({hb.endpoint})"),
+                (
+                    ping_col,
+                    f"Ping: {_fmt_ms(hb.ping_median)} (Min {_fmt_ms(hb.ping_min)} / p95 {_fmt_ms(hb.ping_p95)})",
+                ),
             ]
-            if extra_parts:
-                lines.append(" • ".join(extra_parts))
+            if hb.lan_ping_median is not None:
+                tooltip_rows.append((QColor("#BB86FC"), f"LAN-Ping: {_fmt_ms(hb.lan_ping_median)}"))
+            if hb.dns_median is not None:
+                tooltip_rows.append((QColor("#00E676"), f"DNS-Latenz: {_fmt_ms(hb.dns_median)}"))
+            tooltip_rows.append(
+                (jit_col, f"Jitter: {_fmt_ms(hb.jitter_avg)} (p95 {_fmt_ms(hb.jitter_p95)})")
+            )
+            loss_col_tip = QColor("#FF5252") if hb.loss_count > 0 else QColor("#94A3B8")
+            tooltip_rows.append(
+                (
+                    loss_col_tip,
+                    f"Verlust: {hb.loss_pct:.1f} % ({hb.loss_count}/{hb.sample_count}) • Last: {hb.avg_util_pct:.0f} %",
+                )
+            )
+
             fm = QFontMetrics(font_sm)
-            box_w = max(fm.horizontalAdvance(line) for line in lines) + 16
-            box_h = len(lines) * (fm.height() + 2) + 10
+            max_line_w = max(
+                fm.horizontalAdvance(text) + (12 if col is not None else 0)
+                for col, text in tooltip_rows
+            )
+            box_w = max_line_w + 16
+            box_h = len(tooltip_rows) * (fm.height() + 2) + 10
             bx = hx + 10.0
             if bx + box_w > ping_rect.right():
                 bx = hx - box_w - 10.0
@@ -376,11 +414,91 @@ class PingHistoryGraphWidget(QWidget):
             painter.fillRect(box_rect, QColor(15, 23, 34, 230))
             painter.setPen(QPen(QColor("#475569"), 1.0))
             painter.drawRect(box_rect)
-            painter.setPen(QColor("#F8FAFC"))
             ty = by + 6.0
-            for line in lines:
-                painter.drawText(QPointF(bx + 8.0, ty + fm.ascent()), line)
+            for col, text in tooltip_rows:
+                text_x = bx + 8.0
+                if col is not None:
+                    sq_y = ty + (fm.height() - 6.0) * 0.5
+                    painter.fillRect(QRectF(text_x, sq_y, 6.0, 6.0), col)
+                    text_x += 12.0
+                painter.setPen(QColor("#F8FAFC"))
+                painter.drawText(QPointF(text_x, ty + fm.ascent()), text)
                 ty += fm.height() + 2
+
+    @staticmethod
+    def _draw_inline_legend(
+        painter: QPainter,
+        rect: QRectF,
+        items: list[tuple[str, QColor, Qt.PenStyle | None, str]],
+        font: QFont,
+        *,
+        left_reserved: float = 48.0,
+    ) -> None:
+        """Draw a compact color-coded inline legend in the top-right corner of a chart panel."""
+        if not items:
+            return
+        max_avail = rect.width() - left_reserved - 8.0
+        if max_avail < 40.0:
+            return
+
+        fm = QFontMetrics(font)
+        sample_w = 12.0
+        gap_sample_text = 4.0
+        gap_items = 9.0
+        pad_x = 7.0
+        pad_y = 3.0
+
+        def _calc_width(subset: list[tuple[str, QColor, Qt.PenStyle | None, str]]) -> float:
+            if not subset:
+                return 0.0
+            inner = sum(sample_w + gap_sample_text + fm.horizontalAdvance(lbl) for _, _, _, lbl in subset)
+            inner += gap_items * (len(subset) - 1)
+            return inner + 2.0 * pad_x
+
+        visible = list(items)
+        while visible and _calc_width(visible) > max_avail:
+            visible.pop()
+        if not visible:
+            return
+
+        box_w = _calc_width(visible)
+        box_h = fm.height() + 2.0 * pad_y
+        bx = rect.right() - box_w - 6.0
+        by = rect.top() + 4.0
+        pill_rect = QRectF(bx, by, box_w, box_h)
+
+        painter.save()
+        painter.setPen(QPen(QColor("#2D3748"), 1.0))
+        painter.setBrush(QColor(15, 23, 34, 195))
+        painter.drawRoundedRect(pill_rect, 3.0, 3.0)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        cx = bx + pad_x
+        mid_y = by + box_h * 0.5
+        text_y = by + pad_y + fm.ascent()
+        for kind, col, pen_style, label in visible:
+            if kind == "line":
+                pen = QPen(col, 1.8, pen_style or Qt.PenStyle.SolidLine)
+                painter.setPen(pen)
+                painter.drawLine(QPointF(cx, mid_y), QPointF(cx + sample_w, mid_y))
+            elif kind == "band":
+                band_draw = QColor(col)
+                band_draw.setAlpha(max(90, col.alpha()))
+                painter.fillRect(QRectF(cx, mid_y - 3.5, sample_w, 7.0), band_draw)
+            elif kind == "bar":
+                painter.fillRect(QRectF(cx + 2.0, mid_y - 4.0, 3.0, 8.0), col)
+                painter.fillRect(QRectF(cx + 6.5, mid_y - 2.0, 3.0, 6.0), col)
+            elif kind == "dot":
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(col)
+                painter.drawEllipse(QPointF(cx + sample_w * 0.5, mid_y), 2.8, 2.8)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+
+            painter.setPen(QColor("#CBD5E1"))
+            painter.drawText(QPointF(cx + sample_w + gap_sample_text, text_y), label)
+            cx += sample_w + gap_sample_text + fm.horizontalAdvance(label) + gap_items
+
+        painter.restore()
 
 
 class HourlyProfileWidget(QWidget):
