@@ -766,16 +766,30 @@ class PingHistoryTab(QWidget):
         chart_lay.addLayout(filter_row)
 
         overlay_row = QHBoxLayout()
-        overlay_row.setSpacing(10)
-        self.chk_show_lan = QCheckBox("LAN-Ping")
+        overlay_row.setSpacing(6)
+        self.chk_show_lan = QPushButton("— LAN-Ping")
+        self.chk_show_lan.setCheckable(True)
         self.chk_show_lan.setChecked(True)
-        self.chk_show_lan.setStyleSheet("color: #BB86FC; font-size: 8.1pt;")
+        self.chk_show_lan.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_show_lan.setStyleSheet(
+            "QPushButton { background-color: #1A222D; border: 1px solid #334155; color: #64748B; "
+            "border-radius: 10px; padding: 2px 9px; font-size: 8pt; }"
+            "QPushButton:checked { background-color: rgba(187, 134, 252, 0.16); "
+            "border: 1px solid #BB86FC; color: #E9D5FF; font-weight: bold; }"
+        )
         self.chk_show_lan.setToolTip("Zeichnet den Router-/Gateway-Ping im Graph ein (trennt Heimnetz von ISP).")
         self.chk_show_lan.toggled.connect(lambda _chk: self.refresh_data())
 
-        self.chk_show_dns = QCheckBox("DNS-Latenz")
+        self.chk_show_dns = QPushButton("⋯ DNS-Latenz")
+        self.chk_show_dns.setCheckable(True)
         self.chk_show_dns.setChecked(False)
-        self.chk_show_dns.setStyleSheet("color: #00E676; font-size: 8.1pt;")
+        self.chk_show_dns.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_show_dns.setStyleSheet(
+            "QPushButton { background-color: #1A222D; border: 1px solid #334155; color: #64748B; "
+            "border-radius: 10px; padding: 2px 9px; font-size: 8pt; }"
+            "QPushButton:checked { background-color: rgba(0, 230, 118, 0.16); "
+            "border: 1px solid #00E676; color: #BBF7D0; font-weight: bold; }"
+        )
         self.chk_show_dns.setToolTip("Zeichnet die gemessene DNS-Antwortzeit gepunktet im Graph ein.")
         self.chk_show_dns.toggled.connect(lambda _chk: self.refresh_data())
 

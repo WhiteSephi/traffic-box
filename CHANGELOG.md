@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.3.1] - 2026-11-30
+### Fixed
+- **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`):**
+  - Overlay-Umschalter für *LAN-Ping* und *DNS-Latenz* von gestylten Checkboxen auf klar unterscheidbare farbige Legenden-Pills umgestellt.
+
 ## [1.3.0] - 2026-11-30
 ### Added
 - **LAN-Ping, DNS-Latenz & Störungs-Chronik in der Langzeitstatistik (`src/api/ping_history.py`, `src/ui/ping_history_view.py`):**
