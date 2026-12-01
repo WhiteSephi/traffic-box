@@ -4,6 +4,14 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.3.5] - 2026-12-01
+### Fixed
+- **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`):**
+  - `_AdaptiveStackedWidget` nutzt nun intern ein `QVBoxLayout` mit `setVisible()` statt `QStackedLayout`, sodass versteckte *Störungs-Chronik*-Einträge die Gesamthöhe im `QScrollArea` nicht mehr auf über 2000 px aufblähen (KPI-Karten und Abstand über dem *Tageszeit-Profil* bleiben kompakt).
+- **Diagnose-Dialog → Aktuelle Diagnose (`src/ui/health_dialog.py`):**
+  - `QFormLayout` im Abschnitt *Messstufen (Live)* auf `ExpandingFieldsGrow` und expandierende Label-Breite umgestellt, damit Werte unter Linux/KDE Breeze nicht mehr schmal umgebrochen und vertikal abgeschnitten werden.
+  - Fehlende Escaping-Verdopplung in `Einschätzung && Handlungstipps` korrigiert.
+
 ## [1.3.4] - 2026-12-01
 ### Fixed
 - **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`, `src/ui/ping_history_charts.py`):**

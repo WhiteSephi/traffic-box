@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
-    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -67,24 +66,55 @@ def _fmt_size(size_bytes: int) -> str:
     return f"{size_bytes / (1024 * 1024):.1f} MB".replace(".", ",")
 
 
-class _AdaptiveStackedWidget(QStackedWidget):
-    """QStackedWidget whose size hint follows only the active page instead of the tallest hidden page."""
+class _AdaptiveStackedWidget(QWidget):
+    """Drop-in stacked container using QVBoxLayout so hidden pages contribute zero height."""
 
-    def sizeHint(self) -> QSize:
-        current = self.currentWidget()
-        if current is not None:
-            return current.sizeHint()
-        return super().sizeHint()
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._pages: list[QWidget] = []
+        self._current_index: int = -1
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(0)
 
-    def minimumSizeHint(self) -> QSize:
-        current = self.currentWidget()
-        if current is not None:
-            return current.minimumSizeHint()
-        return super().minimumSizeHint()
+    def addWidget(self, w: QWidget) -> int:
+        idx = len(self._pages)
+        self._pages.append(w)
+        self._layout.addWidget(w)
+        if self._current_index < 0:
+            self._current_index = 0
+            w.show()
+        else:
+            w.hide()
+        self.updateGeometry()
+        return idx
+
+    def count(self) -> int:
+        return len(self._pages)
+
+    def currentIndex(self) -> int:
+        return self._current_index
+
+    def currentWidget(self) -> QWidget | None:
+        if 0 <= self._current_index < len(self._pages):
+            return self._pages[self._current_index]
+        return None
+
+    def widget(self, index: int) -> QWidget | None:
+        if 0 <= index < len(self._pages):
+            return self._pages[index]
+        return None
 
     def setCurrentIndex(self, index: int) -> None:
-        super().setCurrentIndex(index)
+        if not (0 <= index < len(self._pages)):
+            return
+        self._current_index = index
+        for i, page in enumerate(self._pages):
+            page.setVisible(i == index)
         self.updateGeometry()
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.updateGeometry()
 
 
 class PingHistoryTab(QWidget):
@@ -350,17 +380,18 @@ class PingHistoryTab(QWidget):
 
         # Main Dual Chart
         self.graph_widget = PingHistoryGraphWidget(self.config, self)
-        chart_lay.addWidget(self.graph_widget, 1)
+        chart_lay.addWidget(self.graph_widget)
 
         # Hourly Profile Header + Widget
         lbl_profile = QLabel("Tageszeit-Profil (00–23 Uhr, lokaler Median-Ping)")
         lbl_profile.setWordWrap(True)
-        lbl_profile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lbl_profile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Maximum)
         lbl_profile.setStyleSheet("color: #94A3B8; font-size: 8.2pt; font-weight: bold;")
         chart_lay.addWidget(lbl_profile)
 
         self.hourly_widget = HourlyProfileWidget(self.config, self)
         chart_lay.addWidget(self.hourly_widget)
+        chart_lay.addStretch(1)
 
         self.view_stack.addWidget(chart_page)
 
@@ -420,6 +451,7 @@ class PingHistoryTab(QWidget):
     def _make_kpi_card(grid: QGridLayout, row: int, col: int, title: str) -> tuple[QLabel, QLabel]:
         frame = QFrame()
         frame.setMinimumWidth(0)
+        frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         frame.setStyleSheet(
             "QFrame { background-color: #1E2530; border: 1px solid #2D3748; border-radius: 5px; }"
         )

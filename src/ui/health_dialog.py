@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -457,7 +458,10 @@ class InternetHealthDialog(QDialog):
         stages_form = QFormLayout(stages_group)
         stages_form.setContentsMargins(10, 10, 10, 10)
         stages_form.setVerticalSpacing(6)
-        stages_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        stages_form.setHorizontalSpacing(12)
+        stages_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        stages_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        stages_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
         self.lbl_stage_lan = QLabel("-")
         self.lbl_stage_https = QLabel("-")
@@ -471,6 +475,7 @@ class InternetHealthDialog(QDialog):
         ):
             lbl.setWordWrap(True)
             lbl.setTextFormat(Qt.TextFormat.PlainText)
+            lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
         stages_form.addRow("1. Heimnetz / Router:", self.lbl_stage_lan)
         stages_form.addRow("2. Internet (HTTPS 204):", self.lbl_stage_https)
@@ -479,7 +484,7 @@ class InternetHealthDialog(QDialog):
         live_layout.addWidget(stages_group)
 
         # Advice & Tips
-        advice_group = QGroupBox("Einschätzung & Handlungstipps")
+        advice_group = QGroupBox("Einschätzung && Handlungstipps")
         advice_layout = QVBoxLayout(advice_group)
         advice_layout.setContentsMargins(10, 10, 10, 10)
         advice_layout.setSpacing(6)

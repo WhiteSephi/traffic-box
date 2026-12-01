@@ -145,23 +145,37 @@ class TestPingHistoryView(unittest.TestCase):
                 )
                 store.record_health_status("stable", now_ts=t_ev + 30)
 
-            tab = PingHistoryTab(cfg, store)
+            dlg = InternetHealthDialog(cfg, ping_history=store, initial_tab=InternetHealthDialog.TAB_HISTORY)
             try:
-                tab.resize(540, 520)
-                tab.show()
-                _app.processEvents()
+                with patch.object(cfg, "save"):
+                    dlg.resize(860, 620)
+                    dlg.show()
+                    _app.processEvents()
 
-                self.assertEqual(tab.view_stack.currentIndex(), 0)
-                self.assertLessEqual(tab.graph_widget.maximumHeight(), 320)
-                chart_hint_h = tab.view_stack.sizeHint().height()
-                self.assertLess(chart_hint_h, 700)
+                    tab = dlg.history_tab
+                    self.assertEqual(tab.view_stack.currentIndex(), 0)
+                    self.assertLessEqual(tab.graph_widget.maximumHeight(), 320)
+                    chart_hint_h = tab.view_stack.sizeHint().height()
+                    self.assertLess(chart_hint_h, 700)
+                    # Actual rendered tab & KPI card heights inside QScrollArea must stay compact
+                    self.assertLess(tab.height(), 850)
+                    kpi_card = tab._kpi_ping_val.parentWidget()
+                    self.assertIsNotNone(kpi_card)
+                    self.assertLess(kpi_card.height(), 110)
 
-                tab.btn_view_events.click()
-                _app.processEvents()
-                events_hint_h = tab.view_stack.sizeHint().height()
-                self.assertGreater(events_hint_h, chart_hint_h)
+                    tab.btn_view_events.click()
+                    _app.processEvents()
+                    events_hint_h = tab.view_stack.sizeHint().height()
+                    self.assertGreater(events_hint_h, chart_hint_h)
+
+                    # Stage labels in live tab must expand horizontally (no Breeze QFormLayout squish)
+                    dlg.tabs.setCurrentIndex(InternetHealthDialog.TAB_LIVE)
+                    _app.processEvents()
+                    self.assertGreater(dlg.lbl_stage_lan.width(), 400)
+
+                    dlg.close()
             finally:
-                tab.set_active(False)
-                tab.deleteLater()
+                dlg.history_tab.set_active(False)
+                dlg.deleteLater()
                 _app.processEvents()
                 store.close()
