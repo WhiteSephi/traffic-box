@@ -357,7 +357,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         if self.isVisible() and self.config.pos_x >= 0 and self.config.pos_y >= 0:
             self.config.save()
             if sys.platform == "linux":
-                sync_kwin_position_rule(self.config.pos_x, self.config.pos_y)
+                sync_kwin_position_rule(self.config.pos_x, self.config.pos_y, window_title=self.config.title)
 
     def _restore_geometry(self) -> None:
         base_scale = self.config.ui_scale
@@ -377,7 +377,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
 
         if is_on_screen:
             if sys.platform == "linux":
-                sync_kwin_position_rule(target_pos.x(), target_pos.y())
+                sync_kwin_position_rule(target_pos.x(), target_pos.y(), window_title=self.config.title)
             self.move(target_pos)
             # Re-apply position slightly deferred after mapping to override aggressive compositor centering
             QTimer.singleShot(150, lambda: self.move(target_pos))
@@ -387,7 +387,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
                 avail = screen.availableGeometry()
                 default_pos = QPoint(avail.right() - w - 24, avail.bottom() - h - 24)
                 if sys.platform == "linux":
-                    sync_kwin_position_rule(default_pos.x(), default_pos.y())
+                    sync_kwin_position_rule(default_pos.x(), default_pos.y(), window_title=self.config.title)
                 self.move(default_pos)
                 QTimer.singleShot(150, lambda: self.move(default_pos))
 

@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QHideEvent
 from PySide6.QtWidgets import QApplication
 
 from src import __version__
@@ -261,6 +262,40 @@ class TestSettingsDialog(unittest.TestCase):
             self.assertTrue(dlg.btn_check_update.isEnabled())
             self.assertFalse(dlg.btn_install_update.isVisible())
             self.assertFalse(dlg.lbl_update_status.isVisible())
+        finally:
+            dlg.deleteLater()
+
+    def test_geometry_restore_negative_coords_hide_guard_and_wayland_skip(self) -> None:
+        """Verify negative screen coords restore, post-close hideEvent is ignored, and Wayland preserves coords."""
+        fake_screen = MagicMock()
+        fake_screen.availableGeometry.return_value = QRect(-1920, 0, 1920, 1080)
+
+        self.config.settings_pos_x = -800
+        self.config.settings_pos_y = 120
+        with patch.object(QApplication, "screens", return_value=[fake_screen]):
+            dlg = SettingsDialog(self.config, self._on_apply)
+        try:
+            self.assertEqual(dlg.x(), -800)
+            self.assertEqual(dlg.y(), 120)
+            self.assertIsNotNone(dlg._pending_restore_pos)
+
+            # Simulate close followed by hideEvent at (0, 0)
+            dlg.move(250, 300)
+            dlg.close()
+            self.assertEqual(self.config.settings_pos_x, 250)
+            self.assertEqual(self.config.settings_pos_y, 300)
+            self.assertTrue(dlg._geometry_saved_on_close)
+
+            dlg.move(0, 0)
+            dlg.hideEvent(QHideEvent())
+            self.assertEqual(self.config.settings_pos_x, 250)
+            self.assertEqual(self.config.settings_pos_y, 300)
+
+            # Native Wayland should not overwrite saved position with (0, 0)
+            with patch.object(_app, "platformName", return_value="wayland"):
+                dlg._save_geometry_to_config()
+            self.assertEqual(self.config.settings_pos_x, 250)
+            self.assertEqual(self.config.settings_pos_y, 300)
         finally:
             dlg.deleteLater()
 

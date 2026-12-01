@@ -161,12 +161,13 @@ def set_autostart(enabled: bool) -> bool:
             return False
 
 
-def sync_kwin_position_rule(x: int, y: int) -> bool:
-    """Register or update a KWin window rule on KDE Plasma to enforce window position and hide from taskbar."""
+def sync_kwin_position_rule(x: int, y: int, window_title: str = "TrafficBox") -> bool:
+    """Register or update KWin window rules on KDE Plasma for widget and dialog placement."""
     if sys.platform != "linux":
         return False
 
     x, y = int(x), int(y)
+    safe_title = window_title.replace("\r", "").replace("\n", "").strip() or "TrafficBox"
     config_home = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     kwinrules = config_home / "kwinrulesrc"
 
@@ -179,11 +180,42 @@ def sync_kwin_position_rule(x: int, y: int) -> bool:
         "wmclass=.*[Tt]raffic[Bb]ox.*\n"
         "wmclassmatch=3\n"
         "wmclasscomplete=false\n"
+        f"title={safe_title}\n"
+        "titlematch=1\n"
         "skiptaskbar=true\n"
         "skiptaskbarrule=2\n"
         "skipswitcher=true\n"
         "skipswitcherrule=2\n"
     )
+
+    dialog_rules: list[tuple[str, str]] = [
+        (
+            "TrafficBox-Settings-Position",
+            (
+                "[TrafficBox-Settings-Position]\n"
+                "Description=TrafficBox Einstellungen Placement\n"
+                "positionrule=4\n"
+                "wmclass=.*[Tt]raffic[Bb]ox.*\n"
+                "wmclassmatch=3\n"
+                "wmclasscomplete=false\n"
+                "title=TrafficBox Einstellungen\n"
+                "titlematch=1\n"
+            ),
+        ),
+        (
+            "TrafficBox-Health-Position",
+            (
+                "[TrafficBox-Health-Position]\n"
+                "Description=TrafficBox Diagnose Placement\n"
+                "positionrule=4\n"
+                "wmclass=.*[Tt]raffic[Bb]ox.*\n"
+                "wmclassmatch=3\n"
+                "wmclasscomplete=false\n"
+                "title=TrafficBox – Internet-Diagnose & Status\n"
+                "titlematch=1\n"
+            ),
+        ),
+    ]
 
     try:
         kwinrules.parent.mkdir(parents=True, exist_ok=True)
@@ -220,8 +252,14 @@ def sync_kwin_position_rule(x: int, y: int) -> bool:
         else:
             content = content.rstrip() + "\n\n" + rule_section.strip()
 
+        for dlg_rule_name, dlg_rule_section in dialog_rules:
+            dlg_pattern = rf"\[{re.escape(dlg_rule_name)}\]"
+            if not re.search(dlg_pattern, content):
+                content = content.rstrip() + "\n\n" + dlg_rule_section.strip()
+
         # Ensure [General] section exists and keeps count, rules, and Order in sync
         gen_match = re.search(r"\[General\](.*?)(?=\n\[|\Z)", content, flags=re.DOTALL)
+        managed_rules = (rule_name, *(name for name, _ in dialog_rules))
         if gen_match:
             gen_body = gen_match.group(1)
             r_m = re.search(r"rules=([^\n]*)", gen_body)
@@ -231,7 +269,7 @@ def sync_kwin_position_rule(x: int, y: int) -> bool:
             order_list = [r.strip() for r in o_m.group(1).split(",") if r.strip()] if o_m else []
 
             merged_rules: list[str] = []
-            for entry in (*order_list, *rules_list, rule_name):
+            for entry in (*order_list, *rules_list, *managed_rules):
                 if entry not in merged_rules:
                     merged_rules.append(entry)
 
@@ -250,7 +288,11 @@ def sync_kwin_position_rule(x: int, y: int) -> bool:
             ) + "\n"
             content = content[:gen_match.start()] + new_gen.lstrip() + content[gen_match.end():]
         else:
-            content = f"[General]\ncount=1\nrules={rule_name}\nOrder={rule_name}\n\n" + content
+            joined_managed = ",".join(managed_rules)
+            content = (
+                f"[General]\ncount={len(managed_rules)}\nrules={joined_managed}\nOrder={joined_managed}\n\n"
+                + content
+            )
 
         fd, tmp_name = tempfile.mkstemp(prefix=".kwinrulesrc_", suffix=".tmp", dir=kwinrules.parent)
         tmp_path = Path(tmp_name)

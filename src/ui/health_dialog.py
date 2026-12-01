@@ -7,7 +7,7 @@ import html
 from typing import Callable
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QHideEvent, QMouseEvent
+from PySide6.QtGui import QCloseEvent, QHideEvent, QMouseEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -253,6 +253,8 @@ class InternetHealthDialog(QDialog):
         self._ping_history = ping_history
         self._on_history_config_changed = on_history_config_changed
         self._last_icon_col = ""
+        self._pending_restore_pos: QPoint | None = None
+        self._geometry_saved_on_close: bool = False
         self._recheck_timer = QTimer(self)
         self._recheck_timer.setSingleShot(True)
         self._recheck_timer.timeout.connect(self._restore_recheck_button)
@@ -280,6 +282,7 @@ class InternetHealthDialog(QDialog):
             target_rect = QRect(target_pt, QSize(cfg_w, cfg_h))
             for screen in QApplication.screens():
                 if screen.availableGeometry().intersects(target_rect):
+                    self._pending_restore_pos = target_pt
                     self.move(target_pt)
                     return
 
@@ -290,22 +293,37 @@ class InternetHealthDialog(QDialog):
             y = avail.y() + max(0, (avail.height() - cfg_h) // 2)
             self.move(x, y)
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._geometry_saved_on_close = False
+        if self._pending_restore_pos is not None:
+            pos = self._pending_restore_pos
+            self._pending_restore_pos = None
+            app = QApplication.instance()
+            if app is None or app.platformName() != "wayland":
+                QTimer.singleShot(50, lambda p=pos: self.move(p) if self.isVisible() else None)
+
     def _save_geometry_to_config(self) -> None:
         """Store current dialog position and size in config."""
-        self.config.health_pos_x = self.x()
-        self.config.health_pos_y = self.y()
-        self.config.health_width = self.width()
-        self.config.health_height = self.height()
+        app = QApplication.instance()
+        if app is None or app.platformName() != "wayland":
+            self.config.health_pos_x = self.x()
+            self.config.health_pos_y = self.y()
+        if self.width() > 0 and self.height() > 0:
+            self.config.health_width = self.width()
+            self.config.health_height = self.height()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.history_tab.set_active(False)
         self._save_geometry_to_config()
+        self._geometry_saved_on_close = True
         self.config.save()
         super().closeEvent(event)
 
     def hideEvent(self, event: QHideEvent) -> None:
         self.history_tab.set_active(False)
-        self._save_geometry_to_config()
+        if not self._geometry_saved_on_close:
+            self._save_geometry_to_config()
         super().hideEvent(event)
 
     def _on_tab_changed(self, idx: int) -> None:
@@ -313,11 +331,13 @@ class InternetHealthDialog(QDialog):
 
     def accept(self) -> None:
         self._save_geometry_to_config()
+        self._geometry_saved_on_close = True
         self.config.save()
         super().accept()
 
     def reject(self) -> None:
         self._save_geometry_to_config()
+        self._geometry_saved_on_close = True
         self.config.save()
         super().reject()
 

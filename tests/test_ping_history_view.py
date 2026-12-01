@@ -125,3 +125,43 @@ class TestPingHistoryView(unittest.TestCase):
                 tab.deleteLater()
                 _app.processEvents()
                 store.close()
+
+    def test_chart_height_stays_compact_with_many_hidden_events(self) -> None:
+        """Hidden chronicle event cards must not stretch the Ping+Jitter chart page."""
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ping_history.db"
+            cfg = AppConfig()
+            cfg.enable_ping_history = True
+            store = PingHistoryStore(db_path=db_path, enabled=True)
+
+            now = (int(time.time()) // 60) * 60
+            for i in range(40):
+                t_ev = now - (40 - i) * 120
+                store.record_health_status(
+                    "degraded",
+                    short_tag="Hoher Ping",
+                    reason=f"Spitze #{i}",
+                    now_ts=t_ev,
+                )
+                store.record_health_status("stable", now_ts=t_ev + 30)
+
+            tab = PingHistoryTab(cfg, store)
+            try:
+                tab.resize(540, 520)
+                tab.show()
+                _app.processEvents()
+
+                self.assertEqual(tab.view_stack.currentIndex(), 0)
+                self.assertLessEqual(tab.graph_widget.maximumHeight(), 320)
+                chart_hint_h = tab.view_stack.sizeHint().height()
+                self.assertLess(chart_hint_h, 700)
+
+                tab.btn_view_events.click()
+                _app.processEvents()
+                events_hint_h = tab.view_stack.sizeHint().height()
+                self.assertGreater(events_hint_h, chart_hint_h)
+            finally:
+                tab.set_active(False)
+                tab.deleteLater()
+                _app.processEvents()
+                store.close()

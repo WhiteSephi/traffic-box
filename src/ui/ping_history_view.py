@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -67,6 +67,26 @@ def _fmt_size(size_bytes: int) -> str:
     return f"{size_bytes / (1024 * 1024):.1f} MB".replace(".", ",")
 
 
+class _AdaptiveStackedWidget(QStackedWidget):
+    """QStackedWidget whose size hint follows only the active page instead of the tallest hidden page."""
+
+    def sizeHint(self) -> QSize:
+        current = self.currentWidget()
+        if current is not None:
+            return current.sizeHint()
+        return super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        current = self.currentWidget()
+        if current is not None:
+            return current.minimumSizeHint()
+        return super().minimumSizeHint()
+
+    def setCurrentIndex(self, index: int) -> None:
+        super().setCurrentIndex(index)
+        self.updateGeometry()
+
+
 class PingHistoryTab(QWidget):
     """Long-term Ping & Jitter analytics tab embedded inside InternetHealthDialog."""
 
@@ -106,7 +126,7 @@ class PingHistoryTab(QWidget):
         root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(8)
 
-        self.stack = QStackedWidget(self)
+        self.stack = _AdaptiveStackedWidget(self)
         self.stack.setMinimumWidth(0)
         root.addWidget(self.stack, 1)
 
@@ -202,8 +222,8 @@ class PingHistoryTab(QWidget):
         self.btn_view_events.setCursor(Qt.CursorShape.PointingHandCursor)
 
         seg_btn_style = (
-            "QPushButton { padding: 4px 10px; min-width: 0px; font-size: 8.3pt; }"
-            "QPushButton:checked { background-color: #0E7490; border-color: #22D3EE; color: #FFFFFF; font-weight: bold; }"
+            "QPushButton { padding: 4px 12px; min-width: 0px; font-size: 8.3pt; font-weight: 600; }"
+            "QPushButton:checked { background-color: #0E7490; border-color: #22D3EE; color: #FFFFFF; }"
         )
         self.btn_view_chart.setStyleSheet(seg_btn_style)
         self.btn_view_events.setStyleSheet(seg_btn_style)
@@ -228,8 +248,8 @@ class PingHistoryTab(QWidget):
             btn.setChecked(hours == self._selected_hours)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(
-                "QPushButton { padding: 3px 6px; min-width: 0px; font-size: 8pt; }"
-                "QPushButton:checked { background-color: #0E7490; border-color: #22D3EE; color: #FFFFFF; font-weight: bold; }"
+                "QPushButton { padding: 3px 8px; min-width: 0px; font-size: 8pt; font-weight: 600; }"
+                "QPushButton:checked { background-color: #0E7490; border-color: #22D3EE; color: #FFFFFF; }"
             )
             self._range_group.addButton(btn, idx)
             self._range_buttons[hours] = btn
@@ -238,7 +258,7 @@ class PingHistoryTab(QWidget):
         tb_row.addStretch(1)
         main_lay.addLayout(tb_row)
 
-        self.view_stack = QStackedWidget(self)
+        self.view_stack = _AdaptiveStackedWidget(self)
         self.view_stack.setMinimumWidth(0)
         main_lay.addWidget(self.view_stack, 1)
 
@@ -302,9 +322,9 @@ class PingHistoryTab(QWidget):
         self.chk_show_lan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_show_lan.setStyleSheet(
             "QPushButton { background-color: #1A222D; border: 1px solid #334155; color: #64748B; "
-            "border-radius: 10px; padding: 2px 9px; font-size: 8pt; }"
+            "border-radius: 10px; padding: 3px 11px; font-size: 8pt; font-weight: 600; }"
             "QPushButton:checked { background-color: rgba(187, 134, 252, 0.16); "
-            "border: 1px solid #BB86FC; color: #E9D5FF; font-weight: bold; }"
+            "border: 1px solid #BB86FC; color: #E9D5FF; }"
         )
         self.chk_show_lan.setToolTip("Zeichnet den Router-/Gateway-Ping im Graph ein (trennt Heimnetz von ISP).")
         self.chk_show_lan.toggled.connect(lambda _chk: self.refresh_data())
@@ -315,9 +335,9 @@ class PingHistoryTab(QWidget):
         self.chk_show_dns.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_show_dns.setStyleSheet(
             "QPushButton { background-color: #1A222D; border: 1px solid #334155; color: #64748B; "
-            "border-radius: 10px; padding: 2px 9px; font-size: 8pt; }"
+            "border-radius: 10px; padding: 3px 11px; font-size: 8pt; font-weight: 600; }"
             "QPushButton:checked { background-color: rgba(0, 230, 118, 0.16); "
-            "border: 1px solid #00E676; color: #BBF7D0; font-weight: bold; }"
+            "border: 1px solid #00E676; color: #BBF7D0; }"
         )
         self.chk_show_dns.setToolTip("Zeichnet die gemessene DNS-Antwortzeit gepunktet im Graph ein.")
         self.chk_show_dns.toggled.connect(lambda _chk: self.refresh_data())
@@ -568,6 +588,8 @@ class PingHistoryTab(QWidget):
         self.lbl_footer_meta.setText(
             f"Datenbank: {self.store.db_path} ({size_str}) • Aufbewahrung: {ret_str} • Detail-Buckets: 30 Tage (1 Min), danach 1 Std"
         )
+        self.view_stack.updateGeometry()
+        self.stack.updateGeometry()
 
     def _render_events_list(self, events: list[HealthEvent]) -> None:
         while self.events_list_layout.count():
@@ -619,6 +641,8 @@ class PingHistoryTab(QWidget):
             c_lay.addWidget(lbl_head)
             c_lay.addWidget(lbl_reason)
             self.events_list_layout.addWidget(card)
+        self.view_stack.updateGeometry()
+        self.stack.updateGeometry()
 
     def _on_export_events_csv(self) -> None:
         if self.store is None:

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QThread
-from PySide6.QtGui import QCloseEvent, QHideEvent
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QThread, QTimer
+from PySide6.QtGui import QCloseEvent, QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -69,6 +69,8 @@ class SettingsDialog(
         self._latest_update_info: UpdateInfo | None = None
         self._update_thread: QThread | None = None
         self._update_worker: QObject | None = None
+        self._pending_restore_pos: QPoint | None = None
+        self._geometry_saved_on_close: bool = False
 
         self.setWindowTitle("TrafficBox Einstellungen")
         self.setWindowIcon(create_router_icon())
@@ -86,11 +88,12 @@ class SettingsDialog(
         cfg_h = max(480, self.config.settings_height)
         self.resize(cfg_w, cfg_h)
 
-        if self.config.settings_pos_x >= 0 and self.config.settings_pos_y >= 0:
+        if self.config.settings_pos_x != -1 or self.config.settings_pos_y != -1:
             target_pt = QPoint(self.config.settings_pos_x, self.config.settings_pos_y)
             target_rect = QRect(target_pt, QSize(cfg_w, cfg_h))
             for screen in QApplication.screens():
                 if screen.availableGeometry().intersects(target_rect):
+                    self._pending_restore_pos = target_pt
                     self.move(target_pt)
                     return
 
@@ -101,30 +104,47 @@ class SettingsDialog(
             y = avail.y() + max(0, (avail.height() - cfg_h) // 2)
             self.move(x, y)
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._geometry_saved_on_close = False
+        if self._pending_restore_pos is not None:
+            pos = self._pending_restore_pos
+            self._pending_restore_pos = None
+            app = QApplication.instance()
+            if app is None or app.platformName() != "wayland":
+                QTimer.singleShot(50, lambda p=pos: self.move(p) if self.isVisible() else None)
+
     def _save_geometry_to_config(self) -> None:
         """Store current window geometry in config."""
-        self.config.settings_pos_x = self.x()
-        self.config.settings_pos_y = self.y()
-        self.config.settings_width = self.width()
-        self.config.settings_height = self.height()
+        app = QApplication.instance()
+        if app is None or app.platformName() != "wayland":
+            self.config.settings_pos_x = self.x()
+            self.config.settings_pos_y = self.y()
+        if self.width() > 0 and self.height() > 0:
+            self.config.settings_width = self.width()
+            self.config.settings_height = self.height()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._cleanup_update_thread()
         self._save_geometry_to_config()
+        self._geometry_saved_on_close = True
         self.config.save()
         super().closeEvent(event)
 
     def hideEvent(self, event: QHideEvent) -> None:
-        self._save_geometry_to_config()
+        if not self._geometry_saved_on_close:
+            self._save_geometry_to_config()
         super().hideEvent(event)
 
     def accept(self) -> None:
         self._save_geometry_to_config()
+        self._geometry_saved_on_close = True
         self.config.save()
         super().accept()
 
     def reject(self) -> None:
         self._save_geometry_to_config()
+        self._geometry_saved_on_close = True
         self.config.save()
         super().reject()
 

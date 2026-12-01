@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -38,8 +38,12 @@ class PingHistoryGraphWidget(QWidget):
         self._hours: int | None = 24
         self._show_lan: bool = True
         self._show_dns: bool = False
-        self.setMinimumHeight(210)
+        self.setMinimumHeight(220)
+        self.setMaximumHeight(320)
         self.setMouseTracking(True)
+
+    def sizeHint(self) -> QSize:
+        return QSize(480, 250)
 
     def set_data(
         self,

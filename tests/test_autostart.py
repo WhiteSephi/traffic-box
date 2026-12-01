@@ -83,25 +83,38 @@ class TestAutostart(unittest.TestCase):
             fake_kwinrules = tmp_home / ".config" / "kwinrulesrc"
             with patch.dict("os.environ", {"XDG_CONFIG_HOME": str(tmp_home / ".config")}), patch.object(
                 sys, "platform", "linux"
-            ):
+            ), patch("shutil.which", return_value=None):
                 res = sync_kwin_position_rule(123, 456)
                 self.assertTrue(res)
                 self.assertTrue(fake_kwinrules.is_file())
                 content = fake_kwinrules.read_text(encoding="utf-8")
                 self.assertIn("[General]", content)
-                self.assertIn("count=1", content)
-                self.assertIn("rules=TrafficBox-Position", content)
-                self.assertIn("Order=TrafficBox-Position", content)
+                self.assertIn("count=3", content)
+                self.assertIn(
+                    "rules=TrafficBox-Position,TrafficBox-Settings-Position,TrafficBox-Health-Position",
+                    content,
+                )
+                self.assertIn(
+                    "Order=TrafficBox-Position,TrafficBox-Settings-Position,TrafficBox-Health-Position",
+                    content,
+                )
                 self.assertIn("[TrafficBox-Position]", content)
                 self.assertIn("position=123,456", content)
                 self.assertIn("positionrule=3", content)
                 self.assertIn("wmclass=.*[Tt]raffic[Bb]ox.*", content)
                 self.assertIn("wmclassmatch=3", content)
                 self.assertIn("wmclasscomplete=false", content)
+                self.assertIn("title=TrafficBox", content)
+                self.assertIn("titlematch=1", content)
                 self.assertIn("skiptaskbar=true", content)
                 self.assertIn("skiptaskbarrule=2", content)
                 self.assertIn("skipswitcher=true", content)
                 self.assertIn("skipswitcherrule=2", content)
+                self.assertIn("[TrafficBox-Settings-Position]", content)
+                self.assertIn("positionrule=4", content)
+                self.assertIn("title=TrafficBox Einstellungen", content)
+                self.assertIn("[TrafficBox-Health-Position]", content)
+                self.assertIn("title=TrafficBox – Internet-Diagnose & Status", content)
 
     def test_sync_kwin_position_rule_preserves_other_rules(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -116,12 +129,15 @@ class TestAutostart(unittest.TestCase):
             )
             with patch.dict("os.environ", {"XDG_CONFIG_HOME": str(cfg_dir)}), patch.object(
                 sys, "platform", "linux"
-            ):
+            ), patch("shutil.which", return_value=None):
                 res = sync_kwin_position_rule(999, 888)
                 self.assertTrue(res)
                 content = fake_kwinrules.read_text(encoding="utf-8")
-                self.assertIn("count=2", content)
-                self.assertIn("OtherRule,TrafficBox-Position", content)
+                self.assertIn("count=4", content)
+                self.assertIn(
+                    "OtherRule,TrafficBox-Position,TrafficBox-Settings-Position,TrafficBox-Health-Position",
+                    content,
+                )
                 self.assertIn("[OtherRule]", content)
                 self.assertIn("[TrafficBox-Position]", content)
                 self.assertIn("position=999,888", content)
@@ -144,9 +160,15 @@ class TestAutostart(unittest.TestCase):
                 res = sync_kwin_position_rule(1377, 368)
                 self.assertTrue(res)
                 content = fake_kwinrules.read_text(encoding="utf-8")
-                self.assertIn("count=2", content)
-                self.assertIn("rules=SystemBox-Taskbar,TrafficBox-Position", content)
-                self.assertIn("Order=SystemBox-Taskbar,TrafficBox-Position", content)
+                self.assertIn("count=4", content)
+                self.assertIn(
+                    "rules=SystemBox-Taskbar,TrafficBox-Position,TrafficBox-Settings-Position,TrafficBox-Health-Position",
+                    content,
+                )
+                self.assertIn(
+                    "Order=SystemBox-Taskbar,TrafficBox-Position,TrafficBox-Settings-Position,TrafficBox-Health-Position",
+                    content,
+                )
                 self.assertIn("[SystemBox-Taskbar]", content)
                 self.assertIn("[TrafficBox-Position]", content)
                 self.assertIn("position=1377,368", content)
@@ -156,6 +178,46 @@ class TestAutostart(unittest.TestCase):
                     pass
                 else:
                     self.assertTrue((cfg_dir / ".kwinrulesrc.lock").is_file())
+
+    def test_sync_kwin_position_rule_preserves_remembered_dialog_positions(self):
+        """Do not overwrite KWin-remembered dialog positions on subsequent main widget updates."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cfg_dir = Path(tmp_dir) / ".config"
+            cfg_dir.mkdir(parents=True, exist_ok=True)
+            fake_kwinrules = cfg_dir / "kwinrulesrc"
+            fake_kwinrules.write_text(
+                "[General]\n"
+                "count=3\n"
+                "rules=TrafficBox-Position,TrafficBox-Settings-Position,TrafficBox-Health-Position\n"
+                "Order=TrafficBox-Position,TrafficBox-Settings-Position,TrafficBox-Health-Position\n\n"
+                "[TrafficBox-Position]\nposition=100,100\npositionrule=3\n\n"
+                "[TrafficBox-Settings-Position]\nposition=512,300\npositionrule=4\n"
+                "title=TrafficBox Einstellungen\ntitlematch=1\n\n"
+                "[TrafficBox-Health-Position]\nposition=640,220\npositionrule=4\n"
+                "title=TrafficBox – Internet-Diagnose & Status\ntitlematch=1\n",
+                encoding="utf-8",
+            )
+            with patch.dict("os.environ", {"XDG_CONFIG_HOME": str(cfg_dir)}), patch.object(
+                sys, "platform", "linux"
+            ), patch("shutil.which", return_value=None):
+                res = sync_kwin_position_rule(222, 333)
+                self.assertTrue(res)
+                content = fake_kwinrules.read_text(encoding="utf-8")
+                self.assertIn("position=222,333", content)
+                self.assertIn("position=512,300", content)
+                self.assertIn("position=640,220", content)
+
+    def test_sync_kwin_position_rule_custom_title(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cfg_dir = Path(tmp_dir) / ".config"
+            with patch.dict("os.environ", {"XDG_CONFIG_HOME": str(cfg_dir)}), patch.object(
+                sys, "platform", "linux"
+            ), patch("shutil.which", return_value=None):
+                res = sync_kwin_position_rule(10, 20, window_title="MyBox\nCustom")
+                self.assertTrue(res)
+                content = (cfg_dir / "kwinrulesrc").read_text(encoding="utf-8")
+                self.assertIn("title=MyBoxCustom\n", content)
+                self.assertIn("titlematch=1\n", content)
 
     def test_windows_fallback_handles_quotes_safely(self):
         fake_root = Path(r"C:\User's Dir\Traffic;Box")

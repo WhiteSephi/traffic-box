@@ -266,7 +266,7 @@ class TrafficBoxWindowMixin:
                     self.config.widget_height = self.height()
                 self.config.save()
                 if sys.platform == "linux":
-                    sync_kwin_position_rule(self.config.pos_x, self.config.pos_y)
+                    sync_kwin_position_rule(self.config.pos_x, self.config.pos_y, window_title=self.config.title)
                 self._user_is_moving = False
             event.accept()
             return
@@ -613,7 +613,7 @@ class TrafficBoxWindowMixin:
                 self.config.widget_height = self.height()
             self.config.save()
             if sys.platform == "linux":
-                sync_kwin_position_rule(self.config.pos_x, self.config.pos_y)
+                sync_kwin_position_rule(self.config.pos_x, self.config.pos_y, window_title=self.config.title)
 
         if self._worker_thread.isRunning():
             self._worker_thread.quit()

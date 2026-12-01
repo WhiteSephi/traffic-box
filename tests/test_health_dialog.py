@@ -6,12 +6,12 @@ import os
 import sys
 import threading
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QHideEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from src.api.internet_health import InternetHealthMonitor
@@ -289,6 +289,29 @@ class TestInternetHealthDialogAndPill(unittest.TestCase):
             self.assertEqual(mon.get_snapshot().status, HealthStatus.STABLE)
         finally:
             mon.stop()
+
+    def test_hide_after_close_and_wayland_preserve_health_position(self) -> None:
+        """Verify post-close hideEvent and Wayland do not overwrite saved health dialog position."""
+        dlg = InternetHealthDialog(self.config)
+        try:
+            dlg.move(310, 140)
+            dlg.resize(580, 540)
+            dlg.close()
+            self.assertEqual(self.config.health_pos_x, 310)
+            self.assertEqual(self.config.health_pos_y, 140)
+            self.assertTrue(dlg._geometry_saved_on_close)
+
+            dlg.move(0, 0)
+            dlg.hideEvent(QHideEvent())
+            self.assertEqual(self.config.health_pos_x, 310)
+            self.assertEqual(self.config.health_pos_y, 140)
+
+            with patch.object(_app, "platformName", return_value="wayland"):
+                dlg._save_geometry_to_config()
+            self.assertEqual(self.config.health_pos_x, 310)
+            self.assertEqual(self.config.health_pos_y, 140)
+        finally:
+            dlg.deleteLater()
 
 
 if __name__ == "__main__":

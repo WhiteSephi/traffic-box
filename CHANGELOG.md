@@ -4,6 +4,16 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.3.4] - 2026-12-01
+### Fixed
+- **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`, `src/ui/ping_history_charts.py`):**
+  - `_AdaptiveStackedWidget` berücksichtigt für `sizeHint()`/`minimumSizeHint()` nur die jeweils sichtbare Unterseite, und `PingHistoryGraphWidget` ist auf `220–320 px` Höhe begrenzt — damit strecken viele Einträge in der versteckten *Störungs-Chronik* das Ping-/Jitter-Diagramm unter Linux nicht mehr auf über 1000 px.
+  - Toggle-Buttons (*Verlauf & Profil*, Zeitraum-Auswahl, Overlay-Pills) nutzen nun einheitliche Schriftstärke (`font-weight: 600`) und ausreichend horizontales Padding, sodass aktivierte Beschriftungen unter Linux nicht mehr abgeschnitten werden.
+- **Linux / KDE Plasma Fensterpositionen (`src/autostart.py`, `src/ui/settings_dlg.py`, `src/ui/health_dialog.py`, `src/ui/widget.py`, `src/ui/widget_window.py`):**
+  - Die KWin-Regel `TrafficBox-Position` filtert nun per exaktem Fenstertitel (`titlematch=1`), sodass die erzwungene Hauptwidget-Position nicht mehr versehentlich auf den Einstellungs- und den Diagnose-/Langzeitstatistik-Dialog angewendet wird.
+  - Nicht-destruktive `Remember`-Regeln (`positionrule=4`) für `TrafficBox Einstellungen` und `TrafficBox – Internet-Diagnose & Status` in `kwinrulesrc` ergänzt (bereits von KWin gemerkte Dialog-Positionen bleiben erhalten).
+  - Post-Map-Geometrie-Wiederherstellung (`showEvent` mit kurzem `QTimer.singleShot`), Schutz vor `hideEvent`-Überschreiben nach dem Schließen sowie Schutz vor `(0, 0)`-Überschreibungen auf nativem Wayland und Unterstützung negativer Multi-Monitor-Koordinaten im Einstellungsdialog ergänzt.
+
 ## [1.3.3] - 2026-11-30
 ### Changed
 - **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_charts.py`, `src/ui/ping_history_view.py`):**
