@@ -306,15 +306,27 @@ class TestCompactMode(unittest.TestCase):
         self.assertIn("✓ DNS", self.widget.lbl_dns_pill.text())
         self.assertIn("#00E676", self.widget.lbl_dns_pill.styleSheet())
 
-        # Local fallback STABLE
+        # Remote / Local fallback STABLE
         s_fallback = TrafficSample(
             is_connected=True,
             box_reachable=False,
             is_local_fallback=True,
+            network_mode="remote",
             health=InternetHealthSnapshot(status=HealthStatus.STABLE, short_tag="Stabil"),
         )
         self.widget._update_wan_status_pill(s_fallback)
-        self.assertEqual(self.widget.lbl_wan_pill.text(), "⚡ Lokal • OK")
+        self.assertEqual(self.widget.lbl_wan_pill.text(), "✓ Unterwegs")
+
+        # VPN STABLE
+        s_vpn = TrafficSample(
+            is_connected=True,
+            box_reachable=True,
+            is_local_fallback=False,
+            network_mode="vpn",
+            health=InternetHealthSnapshot(status=HealthStatus.STABLE, short_tag="Stabil"),
+        )
+        self.widget._update_wan_status_pill(s_vpn)
+        self.assertEqual(self.widget.lbl_wan_pill.text(), "✓ VPN")
 
         # 2. Monochrome theme: calm neutral STABLE pill instead of bright neon green
         self.widget.config.download_color = "#FFFFFF"

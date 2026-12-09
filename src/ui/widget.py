@@ -943,7 +943,16 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
             st = sample.health.status
             txt_col, bg_col, border_col, _ = self._get_status_palette(st, sample.is_connected)
             if st == HealthStatus.STABLE:
-                label = "⚡ Lokal • OK" if sample.is_local_fallback else "✓ Stabil"
+                if sample.network_mode == "vpn":
+                    label = "✓ VPN"
+                elif (
+                    sample.network_mode == "remote"
+                    or sample.is_local_fallback
+                    or sample.is_foreign_box
+                ):
+                    label = "✓ Unterwegs"
+                else:
+                    label = "✓ Stabil"
             elif st == HealthStatus.DEGRADED:
                 wide = self.width() >= int(round(360.0 * self.config.ui_scale))
                 tag = sample.health.short_tag
@@ -973,7 +982,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
 
         if sample.is_local_fallback:
             pal = self._get_status_palette(HealthStatus.DEGRADED, True)
-            self.lbl_wan_pill.setText("⚡ Lokal (ohne Box)")
+            self.lbl_wan_pill.setText("⚡ VPN" if sample.network_mode == "vpn" else "⚡ Unterwegs")
             self.lbl_wan_pill.setStyleSheet(self._get_pill_style(pal[0], pal[1], pal[2]))
         elif not sample.box_reachable:
             pal = self._get_status_palette(HealthStatus.OFFLINE, False)

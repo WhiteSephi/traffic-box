@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.4.1] - 2026-12-09
+### Changed
+- **Haupt-Widget Status-Pill (`src/ui/widget.py`):**
+  - Ersetzt die missverständliche Beschriftung `⚡ Lokal • OK` (bzw. `⚡ Lokal (ohne Box)`) im mobilen/Fallback-Betrieb durch **`✓ Unterwegs`** (bzw. `⚡ Unterwegs`) und zeigt bei aktivem WireGuard/VPN **`✓ VPN`** (bzw. `⚡ VPN`). Im Heimnetz bleibt die Anzeige wie gewohnt bei **`✓ Stabil`**.
+
 ## [1.4.0] - 2026-12-09
 ### Added
 - **Datenschutzfreundlicher Netzwerk-Kontext in der Langzeitstatistik (`src/api/network_context.py`, `src/api/ping_history.py`, `src/api/worker.py`, `src/ui/ping_history_view.py`, `src/ui/ping_history_charts.py`, `src/ui/health_dialog.py`):**
