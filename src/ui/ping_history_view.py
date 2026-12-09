@@ -324,13 +324,13 @@ class PingHistoryTab(QWidget):
 
         self.btn_export_csv = QPushButton("CSV-Export")
         self.btn_export_csv.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_export_csv.setStyleSheet("QPushButton { padding: 3px 8px; font-size: 8.2pt; }")
+        self.btn_export_csv.setStyleSheet("QPushButton { padding: 3px 8px; min-width: 0px; font-size: 8.2pt; }")
         self.btn_export_csv.clicked.connect(self._on_export_csv)
 
         self.btn_delete_db = QPushButton("Löschen")
         self.btn_delete_db.setToolTip("Gespeicherte Langzeitdaten unwiderruflich löschen.")
         self.btn_delete_db.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_delete_db.setStyleSheet("QPushButton { padding: 3px 8px; font-size: 8.2pt; }")
+        self.btn_delete_db.setStyleSheet("QPushButton { padding: 3px 8px; min-width: 0px; font-size: 8.2pt; }")
         self.btn_delete_db.clicked.connect(self._on_delete_db)
 
         filter_row.addWidget(self.chk_idle_only)
@@ -351,35 +351,33 @@ class PingHistoryTab(QWidget):
         self._kpi_loss_val, self._kpi_loss_sub = self._make_kpi_card(kpi_grid, 1, 1, "Paketverlust")
         chart_lay.addLayout(kpi_grid)
 
-        # Overlay pills directly above the graph
+        # Overlay & view pills directly above the graph
         overlay_row = QHBoxLayout()
-        overlay_row.setSpacing(6)
-        lbl_overlays = QLabel("Overlays:")
-        lbl_overlays.setStyleSheet("color: #94A3B8; font-size: 8pt;")
-        self.chk_show_lan = QPushButton("— LAN-Ping")
+        overlay_row.setSpacing(5)
+        self.chk_show_lan = QPushButton("— LAN")
         self.chk_show_lan.setCheckable(True)
         self.chk_show_lan.setChecked(True)
         self.chk_show_lan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_show_lan.setStyleSheet(
             "QPushButton { background-color: #1A222D; border: 1px solid #334155; color: #64748B; "
-            "border-radius: 10px; padding: 3px 11px; font-size: 8pt; font-weight: 600; }"
+            "border-radius: 10px; padding: 3px 8px; min-width: 0px; font-size: 8pt; font-weight: 600; }"
             "QPushButton:checked { background-color: rgba(187, 134, 252, 0.16); "
             "border: 1px solid #BB86FC; color: #E9D5FF; }"
         )
-        self.chk_show_lan.setToolTip("Zeichnet den Router-/Gateway-Ping im Graph ein (trennt Heimnetz von ISP).")
+        self.chk_show_lan.setToolTip("LAN-Ping: Zeichnet den Router-/Gateway-Ping im Graph ein (trennt Heimnetz von ISP).")
         self.chk_show_lan.toggled.connect(lambda _chk: self.refresh_data())
 
-        self.chk_show_dns = QPushButton("⋯ DNS-Latenz")
+        self.chk_show_dns = QPushButton("⋯ DNS")
         self.chk_show_dns.setCheckable(True)
         self.chk_show_dns.setChecked(False)
         self.chk_show_dns.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_show_dns.setStyleSheet(
             "QPushButton { background-color: #1A222D; border: 1px solid #334155; color: #64748B; "
-            "border-radius: 10px; padding: 3px 11px; font-size: 8pt; font-weight: 600; }"
+            "border-radius: 10px; padding: 3px 8px; min-width: 0px; font-size: 8pt; font-weight: 600; }"
             "QPushButton:checked { background-color: rgba(0, 230, 118, 0.16); "
             "border: 1px solid #00E676; color: #BBF7D0; }"
         )
-        self.chk_show_dns.setToolTip("Zeichnet die gemessene DNS-Antwortzeit gepunktet im Graph ein.")
+        self.chk_show_dns.setToolTip("DNS-Latenz: Zeichnet die gemessene DNS-Antwortzeit gepunktet im Graph ein.")
         self.chk_show_dns.toggled.connect(lambda _chk: self.refresh_data())
 
         self.chk_compress_gaps = QPushButton("↹ Pausen kürzen")
@@ -388,7 +386,7 @@ class PingHistoryTab(QWidget):
         self.chk_compress_gaps.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_compress_gaps.setStyleSheet(
             "QPushButton { background-color: #1A222D; border: 1px solid #334155; color: #64748B; "
-            "border-radius: 10px; padding: 3px 11px; font-size: 8pt; font-weight: 600; }"
+            "border-radius: 10px; padding: 3px 8px; min-width: 0px; font-size: 8pt; font-weight: 600; }"
             "QPushButton:checked { background-color: rgba(56, 189, 248, 0.16); "
             "border: 1px solid #38BDF8; color: #BAE6FD; }"
         )
@@ -397,7 +395,6 @@ class PingHistoryTab(QWidget):
         )
         self.chk_compress_gaps.toggled.connect(self._on_compress_gaps_toggled)
 
-        overlay_row.addWidget(lbl_overlays)
         overlay_row.addWidget(self.chk_show_lan)
         overlay_row.addWidget(self.chk_show_dns)
         overlay_row.addStretch(1)

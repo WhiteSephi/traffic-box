@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.5.2] - 2026-12-09
+### Fixed
+- **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`):**
+  - Kompaktere Pill-Buttons (`— LAN`, `⋯ DNS`, `↹ Pausen kürzen`) mit `min-width: 0px` und schlankerem Padding, damit die Mindestbreite im Windows-Dialog zuverlässig unter 460 px bleibt.
+
 ## [1.5.1] - 2026-12-09
 ### Fixed
 - **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`):**
