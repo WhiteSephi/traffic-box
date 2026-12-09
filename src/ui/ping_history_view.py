@@ -317,13 +317,6 @@ class PingHistoryTab(QWidget):
         )
         self.chk_idle_only.toggled.connect(lambda _chk: self.refresh_data())
 
-        self.chk_compress_gaps = QCheckBox("Pausen kürzen")
-        self.chk_compress_gaps.setChecked(bool(self.config.ping_history_compress_gaps))
-        self.chk_compress_gaps.setToolTip(
-            "Komprimiert längere Messpausen (z. B. Ruhezustand oder ausgefilterte Netze) auf schmale Trennmarken, damit aktive Phasen mehr Platz im Diagramm erhalten."
-        )
-        self.chk_compress_gaps.toggled.connect(self._on_compress_gaps_toggled)
-
         self.cmb_endpoint = QComboBox()
         self.cmb_endpoint.setToolTip("Nach Ping-Ziel (Endpoint) filtern.")
         self.cmb_endpoint.currentIndexChanged.connect(lambda _idx: self.refresh_data())
@@ -341,7 +334,6 @@ class PingHistoryTab(QWidget):
         self.btn_delete_db.clicked.connect(self._on_delete_db)
 
         filter_row.addWidget(self.chk_idle_only)
-        filter_row.addWidget(self.chk_compress_gaps)
         filter_row.addWidget(self.cmb_endpoint)
         filter_row.addStretch(1)
         filter_row.addWidget(self.btn_export_csv)
@@ -390,10 +382,26 @@ class PingHistoryTab(QWidget):
         self.chk_show_dns.setToolTip("Zeichnet die gemessene DNS-Antwortzeit gepunktet im Graph ein.")
         self.chk_show_dns.toggled.connect(lambda _chk: self.refresh_data())
 
+        self.chk_compress_gaps = QPushButton("↹ Pausen kürzen")
+        self.chk_compress_gaps.setCheckable(True)
+        self.chk_compress_gaps.setChecked(bool(self.config.ping_history_compress_gaps))
+        self.chk_compress_gaps.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_compress_gaps.setStyleSheet(
+            "QPushButton { background-color: #1A222D; border: 1px solid #334155; color: #64748B; "
+            "border-radius: 10px; padding: 3px 11px; font-size: 8pt; font-weight: 600; }"
+            "QPushButton:checked { background-color: rgba(56, 189, 248, 0.16); "
+            "border: 1px solid #38BDF8; color: #BAE6FD; }"
+        )
+        self.chk_compress_gaps.setToolTip(
+            "Komprimiert längere Messpausen (z. B. Ruhezustand oder ausgefilterte Netze) auf schmale Trennmarken, damit aktive Phasen mehr Platz im Diagramm erhalten."
+        )
+        self.chk_compress_gaps.toggled.connect(self._on_compress_gaps_toggled)
+
         overlay_row.addWidget(lbl_overlays)
         overlay_row.addWidget(self.chk_show_lan)
         overlay_row.addWidget(self.chk_show_dns)
         overlay_row.addStretch(1)
+        overlay_row.addWidget(self.chk_compress_gaps)
         chart_lay.addLayout(overlay_row)
 
         # Main Dual Chart
