@@ -676,8 +676,9 @@ class InternetHealthDialog(QDialog):
         # 1. LAN / Router
         gw_txt = h.gateway_ip or "-"
         lan_rtt = f"{h.lan_ping_ms:.1f} ms".replace(".", ",") if h.lan_ping_ms is not None else "n/a"
+        is_vpn = sample.network_mode == "vpn"
         if sample.is_local_fallback:
-            router_state = "Lokal-Fallback (ohne Box)"
+            router_state = "Lokal-Fallback (VPN)" if is_vpn else "Lokal-Fallback (ohne Box)"
         elif not sample.box_reachable:
             router_state = "UPnP nicht erreichbar"
         elif not sample.physical_link_up:
@@ -685,9 +686,10 @@ class InternetHealthDialog(QDialog):
         elif not sample.wan_connected:
             router_state = "Sync OK, WAN getrennt"
         else:
-            router_state = "UPnP & Sync OK"
+            router_state = "UPnP & Sync OK (via VPN)" if is_vpn else "UPnP & Sync OK"
         lan_loss = f" • Verlust: {h.lan_loss_pct:.0f} %" if h.lan_loss_pct > 0 else ""
-        self.lbl_stage_lan.setText(f"Gateway {gw_txt} • Ping: {lan_rtt}{lan_loss} • {router_state}")
+        gw_prefix = "FRITZ!Box (VPN)" if (is_vpn and sample.box_reachable and not sample.is_local_fallback) else "Gateway"
+        self.lbl_stage_lan.setText(f"{gw_prefix} {gw_txt} • Ping: {lan_rtt}{lan_loss} • {router_state}")
 
         # 2. Dual-Stack HTTPS 204
         v4_ok, v4_tot = h.ipv4_quorum

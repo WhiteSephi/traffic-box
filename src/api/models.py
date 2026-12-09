@@ -117,4 +117,5 @@ class TrafficSample:
     is_foreign_box: bool = False
     error_message: str = ""
     ping_lost: bool = False
+    network_mode: str = "unknown"
     health: InternetHealthSnapshot = field(default_factory=InternetHealthSnapshot)

@@ -16,7 +16,13 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from src.api.ping_history import HourlyProfileEntry, PingHistoryBucket
+from src.api.ping_history import (
+    NETWORK_MODE_UNKNOWN,
+    NETWORK_MODE_VPN,
+    HourlyProfileEntry,
+    PingHistoryBucket,
+    format_network_mode,
+)
 from src.config import AppConfig
 
 
@@ -380,15 +386,21 @@ class PingHistoryGraphWidget(QWidget):
             painter.drawLine(QPointF(hx, ping_rect.top()), QPointF(hx, jit_rect.bottom()))
 
             ts_str = datetime.fromtimestamp(hb.bucket_ts).strftime("%d.%m.%Y %H:%M")
+            mode_suffix = (
+                f" • {format_network_mode(hb.network_mode)}"
+                if hb.network_mode and hb.network_mode != NETWORK_MODE_UNKNOWN
+                else ""
+            )
             tooltip_rows: list[tuple[QColor | None, str]] = [
-                (None, f"{ts_str} ({hb.endpoint})"),
+                (None, f"{ts_str} ({hb.endpoint}{mode_suffix})"),
                 (
                     ping_col,
                     f"Ping: {_fmt_ms(hb.ping_median)} (Min {_fmt_ms(hb.ping_min)} / p95 {_fmt_ms(hb.ping_p95)})",
                 ),
             ]
             if hb.lan_ping_median is not None:
-                tooltip_rows.append((QColor("#BB86FC"), f"LAN-Ping: {_fmt_ms(hb.lan_ping_median)}"))
+                lan_lbl = "FRITZ!Box (VPN)" if hb.network_mode == NETWORK_MODE_VPN else "LAN-Ping"
+                tooltip_rows.append((QColor("#BB86FC"), f"{lan_lbl}: {_fmt_ms(hb.lan_ping_median)}"))
             if hb.dns_median is not None:
                 tooltip_rows.append((QColor("#00E676"), f"DNS-Latenz: {_fmt_ms(hb.dns_median)}"))
             tooltip_rows.append(

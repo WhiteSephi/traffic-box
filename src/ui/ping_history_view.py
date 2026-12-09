@@ -24,10 +24,12 @@ from PySide6.QtWidgets import (
 )
 
 from src.api.ping_history import (
+    NETWORK_MODE_UNKNOWN,
     HealthChronicleSummary,
     HealthEvent,
     PingHistoryStore,
     PingHistorySummary,
+    format_network_mode,
 )
 from src.config import AppConfig
 from src.ui.ping_history_charts import (
@@ -264,6 +266,14 @@ class PingHistoryTab(QWidget):
         seg_row.addWidget(self.btn_view_chart)
         seg_row.addWidget(self.btn_view_events)
         seg_row.addStretch(1)
+
+        self.cmb_network_mode = QComboBox()
+        self.cmb_network_mode.setToolTip(
+            "Nach Netzwerk-Kontext filtern (Heimnetz, Unterwegs / Homespot, VPN / Tunnel)."
+        )
+        self.cmb_network_mode.currentIndexChanged.connect(lambda _idx: self.refresh_data())
+        self.cmb_network_mode.setVisible(False)
+        seg_row.addWidget(self.cmb_network_mode)
         main_lay.addLayout(seg_row)
 
         # Shared Range Toolbar
@@ -504,10 +514,38 @@ class PingHistoryTab(QWidget):
         self.refresh_data()
 
     def _selected_endpoint(self) -> str | None:
-        if not self.cmb_endpoint.isVisible():
+        if self.cmb_endpoint.isHidden():
             return None
         ep = self.cmb_endpoint.currentData()
         return str(ep) if ep else None
+
+    def _selected_network_mode(self) -> str | None:
+        if self.cmb_network_mode.isHidden():
+            return None
+        mode = self.cmb_network_mode.currentData()
+        return str(mode) if mode else None
+
+    def _sync_network_mode_combo(self) -> None:
+        if self.store is None or not self.store.db_exists():
+            self.cmb_network_mode.setVisible(False)
+            return
+        modes = self.store.list_network_modes()
+        if len(modes) <= 1:
+            self.cmb_network_mode.setVisible(False)
+            return
+
+        current = self.cmb_network_mode.currentData()
+        self.cmb_network_mode.blockSignals(True)
+        self.cmb_network_mode.clear()
+        self.cmb_network_mode.addItem("Alle Netze", "")
+        for mode in modes:
+            self.cmb_network_mode.addItem(format_network_mode(mode), mode)
+        if current:
+            idx = self.cmb_network_mode.findData(current)
+            if idx >= 0:
+                self.cmb_network_mode.setCurrentIndex(idx)
+        self.cmb_network_mode.blockSignals(False)
+        self.cmb_network_mode.setVisible(True)
 
     def _sync_endpoint_combo(self) -> None:
         if self.store is None or not self.store.db_exists():
@@ -556,17 +594,21 @@ class PingHistoryTab(QWidget):
         self.stack.setCurrentIndex(1)
         self.paused_banner.setVisible(not is_enabled and has_db)
         self._sync_endpoint_combo()
+        self._sync_network_mode_combo()
 
         idle_only = self.chk_idle_only.isChecked()
         endpoint = self._selected_endpoint()
+        network_mode = self._selected_network_mode()
         buckets, summary = self.store.query_range(
             self._selected_hours,
             endpoint=endpoint,
+            network_mode=network_mode,
             idle_only=idle_only,
         )
         hourly = self.store.query_hourly_profile(
             self._selected_hours,
             endpoint=endpoint,
+            network_mode=network_mode,
             idle_only=idle_only,
         )
 
@@ -605,6 +647,7 @@ class PingHistoryTab(QWidget):
         events, ev_summary = self.store.query_health_events(
             self._selected_hours,
             severe_only=self.chk_severe_only.isChecked(),
+            network_mode=network_mode,
         )
         self._ev_uptime_val.setText(f"{ev_summary.uptime_pct:.2f} %".replace(".", ","))
         self._ev_uptime_sub.setText(f"{ev_summary.outage_events} Ausfälle")
@@ -660,7 +703,12 @@ class PingHistoryTab(QWidget):
             c_lay.setContentsMargins(9, 6, 9, 6)
             c_lay.setSpacing(2)
 
-            lbl_head = QLabel(f"{tag}  •  {start_str} – {end_str} ({dur_str})")
+            mode_suffix = (
+                f"  •  {format_network_mode(ev.network_mode)}"
+                if ev.network_mode and ev.network_mode != NETWORK_MODE_UNKNOWN
+                else ""
+            )
+            lbl_head = QLabel(f"{tag}  •  {start_str} – {end_str} ({dur_str}){mode_suffix}")
             lbl_head.setWordWrap(True)
             lbl_head.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             lbl_head.setStyleSheet(f"color: {col}; font-weight: bold; font-size: 8.5pt; border: none;")
@@ -692,6 +740,7 @@ class PingHistoryTab(QWidget):
             Path(file_path),
             self._selected_hours,
             severe_only=self.chk_severe_only.isChecked(),
+            network_mode=self._selected_network_mode(),
         )
         QMessageBox.information(
             self,
@@ -715,6 +764,7 @@ class PingHistoryTab(QWidget):
             Path(file_path),
             self._selected_hours,
             endpoint=self._selected_endpoint(),
+            network_mode=self._selected_network_mode(),
             idle_only=self.chk_idle_only.isChecked(),
         )
         QMessageBox.information(

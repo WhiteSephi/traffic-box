@@ -8,6 +8,13 @@ import tempfile
 import time
 import unittest
 
+from src.api.network_context import (
+    NETWORK_MODE_LOCAL,
+    NETWORK_MODE_REMOTE,
+    NETWORK_MODE_VPN,
+    classify_network_mode,
+    has_active_vpn_interface,
+)
 from src.api.ping_history import DETAIL_RETENTION_DAYS, PingHistoryStore
 
 
@@ -264,3 +271,159 @@ class TestPingHistoryStore(unittest.TestCase):
                 self.assertIn("Kein Internet", ev_csv.read_text(encoding="utf-8-sig"))
             finally:
                 store.close()
+
+    def test_health_event_flapping_coalesced_and_escalated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ping_history.db"
+            now = int(time.time())
+            base = ((now - 600) // 60) * 60
+            store = PingHistoryStore(db_path=db_path, enabled=True, retention_days=90)
+            try:
+                store.record_health_status("degraded", short_tag="Hoher Ping", reason="Latenz", now_ts=base)
+                store.record_health_status("degraded", short_tag="DNS langsam", reason="DNS 350 ms", now_ts=base + 6)
+                store.record_health_status("degraded", short_tag="Hoher Ping", reason="Latenz", now_ts=base + 12)
+                store.record_health_status("degraded", short_tag="Verlust 78%", reason="Paketverlust 78 %", now_ts=base + 18)
+                store.record_health_status("degraded", short_tag="Verlust 67%", reason="Paketverlust 67 %", now_ts=base + 24)
+                store.record_health_status("stable", now_ts=base + 60)
+
+                events, summary = store.query_health_events(24, now_ts=now)
+                self.assertEqual(len(events), 1)
+                self.assertEqual(summary.total_events, 1)
+                self.assertEqual(events[0].duration_seconds(), 60)
+                self.assertEqual(events[0].short_tag, "Verlust 78%")
+            finally:
+                store.close()
+
+    def test_query_health_events_severe_only_and_uptime_not_truncated_by_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ping_history.db"
+            now = int(time.time())
+            base = ((now - 3600) // 60) * 60
+            store = PingHistoryStore(db_path=db_path, enabled=True, retention_days=90)
+            try:
+                for i in range(60):
+                    store.record_sample(20.0, 2.0, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", now_ts=base + i * 60)
+                store.flush(min_samples=1)
+
+                # One older offline outage (180s) followed by 15 newer degraded episodes
+                store.record_health_status("offline", short_tag="Offline", reason="Ausfall", now_ts=base + 60)
+                store.record_health_status("stable", now_ts=base + 240)
+                for i in range(15):
+                    t_ev = base + 400 + i * 60
+                    store.record_health_status("degraded", short_tag="Hoher Ping", reason="Spitze", now_ts=t_ev)
+                    store.record_health_status("stable", now_ts=t_ev + 20)
+
+                # With limit=5, all-events list returns 5, but summary still counts ALL 16 and the older outage!
+                ev_all, sum_all = store.query_health_events(24, severe_only=False, limit=5, now_ts=now)
+                self.assertEqual(len(ev_all), 5)
+                self.assertEqual(sum_all.total_events, 16)
+                self.assertEqual(sum_all.outage_events, 1)
+                self.assertEqual(sum_all.total_downtime_sec, 180)
+                self.assertLess(sum_all.uptime_pct, 100.0)
+
+                # With severe_only=True and limit=5, SQL filter must still return the older offline event
+                ev_sev, sum_sev = store.query_health_events(24, severe_only=True, limit=5, now_ts=now)
+                self.assertEqual(len(ev_sev), 1)
+                self.assertEqual(ev_sev[0].status, "offline")
+                self.assertEqual(sum_sev.total_events, 1)
+                self.assertEqual(sum_sev.total_downtime_sec, 180)
+            finally:
+                store.close()
+
+    def test_network_mode_filtering_rollup_and_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ping_history.db"
+            csv_path = Path(tmp) / "history_vpn.csv"
+            now = (int(time.time()) // 60) * 60 + 10
+            h_old = now - 7200
+            store = PingHistoryStore(db_path=db_path, enabled=True, retention_days=90)
+            try:
+                for i in range(6):
+                    store.record_sample(18.0, 1.5, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", lan_ping_ms=2.0, network_mode=NETWORK_MODE_LOCAL, now_ts=h_old + i)
+                for i in range(6):
+                    store.record_sample(85.0, 15.0, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", lan_ping_ms=6.0, network_mode=NETWORK_MODE_REMOTE, now_ts=now - 300 + i)
+                for i in range(6):
+                    store.record_sample(82.0, 8.0, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", lan_ping_ms=72.0, network_mode=NETWORK_MODE_VPN, now_ts=now - 180 + i)
+                store.flush(min_samples=1)
+
+                store.record_health_status("offline", short_tag="Offline", reason="Homespot weg", network_mode=NETWORK_MODE_REMOTE, now_ts=now - 290)
+                store.record_health_status("stable", now_ts=now - 260)
+
+                self.assertEqual(store.list_network_modes(), [NETWORK_MODE_LOCAL, NETWORK_MODE_REMOTE, NETWORK_MODE_VPN])
+
+                b_local, s_local = store.query_range(24, network_mode=NETWORK_MODE_LOCAL, now_ts=now)
+                self.assertEqual(len(b_local), 1)
+                self.assertEqual(s_local.median_ping_ms, 18.0)
+
+                b_vpn, s_vpn = store.query_range(24, network_mode=NETWORK_MODE_VPN, now_ts=now)
+                self.assertEqual(len(b_vpn), 1)
+                self.assertEqual(s_vpn.median_ping_ms, 82.0)
+                self.assertEqual(b_vpn[0].network_mode, NETWORK_MODE_VPN)
+
+                ev_local, _ = store.query_health_events(24, network_mode=NETWORK_MODE_LOCAL, now_ts=now)
+                ev_remote, _ = store.query_health_events(24, network_mode=NETWORK_MODE_REMOTE, now_ts=now)
+                self.assertEqual(len(ev_local), 0)
+                self.assertEqual(len(ev_remote), 1)
+                self.assertEqual(ev_remote[0].network_mode, NETWORK_MODE_REMOTE)
+
+                # Rollup preserves network_mode in hourly archive
+                store.rollup_and_prune(now_ts=now)
+                b_all_local, _ = store.query_range(None, network_mode=NETWORK_MODE_LOCAL, now_ts=now)
+                self.assertEqual(len(b_all_local), 1)
+                self.assertEqual(b_all_local[0].network_mode, NETWORK_MODE_LOCAL)
+
+                rows_csv = store.export_csv(csv_path, 24, network_mode=NETWORK_MODE_VPN, now_ts=now)
+                self.assertEqual(rows_csv, 1)
+                csv_text = csv_path.read_text(encoding="utf-8-sig")
+                self.assertIn("network_mode", csv_text)
+                self.assertIn(";vpn", csv_text)
+            finally:
+                store.close()
+
+    def test_linux_vpn_interface_detection_and_classification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            net_dir = Path(tmp)
+            # Normal Wi-Fi + loopback only -> no VPN
+            for name, flags, typ, uev in (
+                ("lo", "0x9", "772", "INTERFACE=lo\n"),
+                ("wlan0", "0x1003", "1", "DEVTYPE=wlan\nINTERFACE=wlan0\n"),
+                ("enp2s0", "0x1002", "1", "INTERFACE=enp2s0\n"),
+            ):
+                d = net_dir / name
+                d.mkdir()
+                (d / "flags").write_text(flags, encoding="utf-8")
+                (d / "type").write_text(typ, encoding="utf-8")
+                (d / "uevent").write_text(uev, encoding="utf-8")
+            self.assertFalse(has_active_vpn_interface(sys_net_dir=net_dir))
+
+            # Add custom-named WireGuard interface like "Fritz@Home" (IFF_UP | POINTOPOINT | NOARP)
+            wg = net_dir / "Fritz@Home"
+            wg.mkdir()
+            (wg / "flags").write_text("0x91", encoding="utf-8")
+            (wg / "type").write_text("65534", encoding="utf-8")
+            (wg / "uevent").write_text("DEVTYPE=wireguard\nINTERFACE=Fritz@Home\n", encoding="utf-8")
+            self.assertTrue(has_active_vpn_interface(sys_net_dir=net_dir))
+
+            # Classification matrix
+            self.assertEqual(
+                classify_network_mode(box_reachable=True, is_local_fallback=False, vpn_active=False),
+                NETWORK_MODE_LOCAL,
+            )
+            self.assertEqual(
+                classify_network_mode(
+                    box_reachable=True, is_local_fallback=False, vpn_active=False, is_foreign_box=True
+                ),
+                NETWORK_MODE_REMOTE,
+            )
+            self.assertEqual(
+                classify_network_mode(box_reachable=False, is_local_fallback=True, vpn_active=False),
+                NETWORK_MODE_REMOTE,
+            )
+            self.assertEqual(
+                classify_network_mode(box_reachable=True, is_local_fallback=False, vpn_active=True),
+                NETWORK_MODE_VPN,
+            )
+            self.assertEqual(
+                classify_network_mode(box_reachable=False, is_local_fallback=True, vpn_active=True),
+                NETWORK_MODE_VPN,
+            )

@@ -23,17 +23,49 @@ from src.api.ping_history_analytics import (
 from src.api.ping_history_models import (
     DETAIL_RETENTION_DAYS,
     IDLE_UTIL_MAX,
+    NETWORK_MODE_LABELS,
+    NETWORK_MODE_LOCAL,
+    NETWORK_MODE_REMOTE,
+    NETWORK_MODE_UNKNOWN,
+    NETWORK_MODE_VPN,
     HealthChronicleSummary,
     HealthEvent,
     HourlyProfileEntry,
     PingHistoryBucket,
     PingHistorySummary,
+    format_network_mode,
+    normalize_network_mode,
 )
 from src.config import get_config_dir
 
 logger = logging.getLogger("trafficbox.history")
 
 _PRUNE_INTERVAL_SEC: float = 3600.0 * 6  # Rollup & prune every 6 hours
+_WAL_SIZE_LIMIT_BYTES: int = 1024 * 1024  # Cap WAL file high-water mark at 1 MB
+_SEVERE_STATUSES: tuple[str, ...] = ("offline", "zombie_wan", "dns_error", "lan_error")
+_OUTAGE_STATUSES: frozenset[str] = frozenset({"offline", "zombie_wan", "lan_error"})
+_NETWORK_MODE_ORDER: tuple[str, ...] = (
+    NETWORK_MODE_LOCAL,
+    NETWORK_MODE_REMOTE,
+    NETWORK_MODE_VPN,
+    NETWORK_MODE_UNKNOWN,
+)
+
+
+def _degraded_tag_priority(short_tag: str) -> int:
+    """Rank degraded short tags so merged episodes keep the most severe symptom."""
+    tag = (short_tag or "").strip().lower()
+    if tag.startswith("verlust"):
+        return 5
+    if tag.startswith("nur ipv"):
+        return 4
+    if "dns" in tag:
+        return 3
+    if "ping" in tag or "latenz" in tag:
+        return 2
+    if "jitter" in tag:
+        return 1
+    return 0
 
 
 class PingHistoryStore:
@@ -142,6 +174,7 @@ class PingHistoryStore:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA busy_timeout=3000")
+            conn.execute(f"PRAGMA journal_size_limit={_WAL_SIZE_LIMIT_BYTES}")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS ping_minute_stats (
@@ -164,6 +197,7 @@ class PingHistoryStore:
                     dns_median        REAL,
                     dns_p95           REAL,
                     dns_fail_count    INTEGER NOT NULL DEFAULT 0,
+                    network_mode      TEXT    NOT NULL DEFAULT 'unknown',
                     PRIMARY KEY (bucket_ts, endpoint)
                 )
                 """
@@ -193,6 +227,7 @@ class PingHistoryStore:
                     dns_median        REAL,
                     dns_p95           REAL,
                     dns_fail_count    INTEGER NOT NULL DEFAULT 0,
+                    network_mode      TEXT    NOT NULL DEFAULT 'unknown',
                     PRIMARY KEY (bucket_ts, endpoint)
                 )
                 """
@@ -203,16 +238,17 @@ class PingHistoryStore:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS health_events (
-                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                    start_ts   INTEGER NOT NULL,
-                    end_ts     INTEGER,
-                    status     TEXT    NOT NULL,
-                    short_tag  TEXT    NOT NULL DEFAULT '',
-                    reason     TEXT    NOT NULL DEFAULT '',
-                    lan_ok     INTEGER,
-                    ipv4_ok    INTEGER,
-                    ipv6_ok    INTEGER,
-                    dns_ok     INTEGER
+                    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                    start_ts     INTEGER NOT NULL,
+                    end_ts       INTEGER,
+                    status       TEXT    NOT NULL,
+                    short_tag    TEXT    NOT NULL DEFAULT '',
+                    reason       TEXT    NOT NULL DEFAULT '',
+                    lan_ok       INTEGER,
+                    ipv4_ok      INTEGER,
+                    ipv6_ok      INTEGER,
+                    dns_ok       INTEGER,
+                    network_mode TEXT    NOT NULL DEFAULT 'unknown'
                 )
                 """
             )
@@ -226,6 +262,7 @@ class PingHistoryStore:
                 ("dns_median", "REAL"),
                 ("dns_p95", "REAL"),
                 ("dns_fail_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("network_mode", "TEXT NOT NULL DEFAULT 'unknown'"),
             )
             for table in ("ping_minute_stats", "ping_hourly_stats"):
                 existing = {
@@ -235,6 +272,15 @@ class PingHistoryStore:
                 for col_name, col_def in extra_cols:
                     if col_name not in existing:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
+            ev_existing = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(health_events)").fetchall()
+            }
+            if "network_mode" not in ev_existing:
+                conn.execute(
+                    "ALTER TABLE health_events ADD COLUMN network_mode TEXT NOT NULL DEFAULT 'unknown'"
+                )
 
             # Close any dangling open events left behind by an ungraceful process termination
             conn.execute(
@@ -248,9 +294,18 @@ class PingHistoryStore:
             self._conn = None
             return False
 
+    def _checkpoint_wal_locked(self) -> None:
+        if self._conn is None:
+            return
+        try:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error as exc:
+            logger.debug("WAL checkpoint skipped: %s", exc)
+
     def _close_locked(self) -> None:
         if self._conn is not None:
             try:
+                self._checkpoint_wal_locked()
                 self._conn.close()
             except sqlite3.Error as exc:
                 logger.warning("Error closing ping history DB: %s", exc)
@@ -282,8 +337,8 @@ class PingHistoryStore:
                     ping_min, ping_median, ping_p95, ping_max,
                     jitter_avg, jitter_p95, jitter_max,
                     idle_samples, idle_ping_median, idle_jitter_avg, avg_util_pct,
-                    lan_ping_median, dns_median, dns_p95, dns_fail_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    lan_ping_median, dns_median, dns_p95, dns_fail_count, network_mode
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     bucket.bucket_ts,
@@ -305,6 +360,7 @@ class PingHistoryStore:
                     bucket.dns_median,
                     bucket.dns_p95,
                     bucket.dns_fail_count,
+                    normalize_network_mode(bucket.network_mode),
                 ),
             )
             self._conn.commit()
@@ -331,11 +387,13 @@ class PingHistoryStore:
         lan_ping_ms: float | None = None,
         dns_ms: float | None = None,
         dns_ok: bool | None = None,
+        network_mode: str = NETWORK_MODE_UNKNOWN,
         now_ts: float | None = None,
     ) -> None:
         """Record one 1-second measurement tick into the active 1-minute bucket."""
         ts = time.time() if now_ts is None else float(now_ts)
         ep = (endpoint or "1.1.1.1").strip() or "1.1.1.1"
+        mode = normalize_network_mode(network_mode)
         minute_ts = (int(ts) // 60) * 60
 
         with self._lock:
@@ -343,14 +401,16 @@ class PingHistoryStore:
                 return
 
             if self._active is not None and (
-                self._active.bucket_ts != minute_ts or self._active.endpoint != ep
+                self._active.bucket_ts != minute_ts
+                or self._active.endpoint != ep
+                or self._active.network_mode != mode
             ):
                 self._flush_active_locked(min_samples=1)
                 if (ts - self._last_prune_ts) >= _PRUNE_INTERVAL_SEC:
                     self._rollup_and_prune_locked(ts)
 
             if self._active is None:
-                self._active = _ActiveMinuteBuffer(minute_ts, ep)
+                self._active = _ActiveMinuteBuffer(minute_ts, ep, network_mode=mode)
 
             self._active.add(
                 ping_ms,
@@ -393,13 +453,15 @@ class PingHistoryStore:
         ipv4_ok: bool | None = None,
         ipv6_ok: bool | None = None,
         dns_ok: bool | None = None,
+        network_mode: str = NETWORK_MODE_UNKNOWN,
         now_ts: float | None = None,
     ) -> None:
-        """Record state transitions in health_events (only writes when status changes)."""
+        """Record state transitions in health_events (coalescing same-status tag flaps)."""
         st = (status or "").strip().lower()
         if not st or st == "unknown":
             return
         ts = int(time.time() if now_ts is None else now_ts)
+        mode = normalize_network_mode(network_mode)
 
         def _bool_int(v: bool | None) -> int | None:
             return None if v is None else (1 if v else 0)
@@ -412,11 +474,27 @@ class PingHistoryStore:
                     self._close_open_event_locked(ts)
                 return
 
-            if (
-                self._open_event_id is not None
-                and self._open_event_status == st
-                and self._open_event_tag == short_tag
-            ):
+            # Keep a single continuous episode while status stays identical (prevents tag flapping
+            # like "Hoher Ping" <-> "DNS langsam" or "Verlust 78%" <-> "Verlust 67%").
+            if self._open_event_id is not None and self._open_event_status == st:
+                if (
+                    st == "degraded"
+                    and short_tag
+                    and short_tag != self._open_event_tag
+                    and _degraded_tag_priority(short_tag) > _degraded_tag_priority(self._open_event_tag)
+                    and self._conn is not None
+                ):
+                    try:
+                        self._conn.execute(
+                            "UPDATE health_events SET short_tag = ?, reason = ? WHERE id = ? AND end_ts IS NULL",
+                            (short_tag, reason or self._open_event_reason, self._open_event_id),
+                        )
+                        self._conn.commit()
+                        self._open_event_tag = short_tag
+                        if reason:
+                            self._open_event_reason = reason
+                    except sqlite3.Error as exc:
+                        logger.warning("Failed to update open health event tag: %s", exc)
                 return
 
             if self._open_event_id is not None:
@@ -429,8 +507,8 @@ class PingHistoryStore:
                     """
                     INSERT INTO health_events (
                         start_ts, end_ts, status, short_tag, reason,
-                        lan_ok, ipv4_ok, ipv6_ok, dns_ok
-                    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                        lan_ok, ipv4_ok, ipv6_ok, dns_ok, network_mode
+                    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         ts,
@@ -441,6 +519,7 @@ class PingHistoryStore:
                         _bool_int(ipv4_ok),
                         _bool_int(ipv6_ok),
                         _bool_int(dns_ok),
+                        mode,
                     ),
                 )
                 self._conn.commit()
@@ -489,7 +568,8 @@ class PingHistoryStore:
                     lan_ping_median,
                     dns_median,
                     dns_p95,
-                    dns_fail_count
+                    dns_fail_count,
+                    network_mode
                 FROM ping_minute_stats
                 WHERE bucket_ts < ?
                 ORDER BY hour_ts ASC, endpoint ASC, bucket_ts ASC
@@ -510,8 +590,8 @@ class PingHistoryStore:
                         ping_min, ping_median, ping_p95, ping_max,
                         jitter_avg, jitter_p95, jitter_max,
                         idle_samples, idle_ping_median, idle_jitter_avg, avg_util_pct,
-                        lan_ping_median, dns_median, dns_p95, dns_fail_count
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        lan_ping_median, dns_median, dns_p95, dns_fail_count, network_mode
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         agg.bucket_ts,
@@ -533,6 +613,7 @@ class PingHistoryStore:
                         agg.dns_median,
                         agg.dns_p95,
                         agg.dns_fail_count,
+                        normalize_network_mode(agg.network_mode),
                     ),
                 )
 
@@ -556,6 +637,7 @@ class PingHistoryStore:
                 )
 
             self._conn.commit()
+            self._checkpoint_wal_locked()
         except sqlite3.Error as exc:
             logger.warning("Failed during rollup/prune of ping history: %s", exc)
 
@@ -581,6 +663,7 @@ class PingHistoryStore:
         end_ts: int,
         *,
         endpoint: str | None = None,
+        network_mode: str | None = None,
         use_hourly: bool = False,
     ) -> list[PingHistoryBucket]:
         if not self.db_exists():
@@ -588,10 +671,15 @@ class PingHistoryStore:
         if not self._ensure_open_locked() or self._conn is None:
             return []
 
-        ep_clause = " AND endpoint = ?" if endpoint else ""
+        mode_filter = normalize_network_mode(network_mode) if network_mode else None
+        extra_clauses = ""
         params_base: list[object] = [start_ts, end_ts]
         if endpoint:
+            extra_clauses += " AND endpoint = ?"
             params_base.append(endpoint)
+        if mode_filter:
+            extra_clauses += " AND network_mode = ?"
+            params_base.append(mode_filter)
 
         buckets: list[PingHistoryBucket] = []
         try:
@@ -599,7 +687,7 @@ class PingHistoryStore:
                 rows = self._conn.execute(
                     f"""
                     SELECT * FROM ping_minute_stats
-                    WHERE bucket_ts >= ? AND bucket_ts <= ?{ep_clause}
+                    WHERE bucket_ts >= ? AND bucket_ts <= ?{extra_clauses}
                     ORDER BY bucket_ts ASC
                     """,
                     params_base,
@@ -609,7 +697,7 @@ class PingHistoryStore:
                 hourly_rows = self._conn.execute(
                     f"""
                     SELECT * FROM ping_hourly_stats
-                    WHERE bucket_ts >= ? AND bucket_ts <= ?{ep_clause}
+                    WHERE bucket_ts >= ? AND bucket_ts <= ?{extra_clauses}
                     ORDER BY bucket_ts ASC
                     """,
                     params_base,
@@ -622,10 +710,12 @@ class PingHistoryStore:
                 min_params: list[object] = [min_start, end_ts]
                 if endpoint:
                     min_params.append(endpoint)
+                if mode_filter:
+                    min_params.append(mode_filter)
                 min_rows = self._conn.execute(
                     f"""
                     SELECT * FROM ping_minute_stats
-                    WHERE bucket_ts >= ? AND bucket_ts <= ?{ep_clause}
+                    WHERE bucket_ts >= ? AND bucket_ts <= ?{extra_clauses}
                     ORDER BY bucket_ts ASC
                     """,
                     min_params,
@@ -674,6 +764,7 @@ class PingHistoryStore:
         hours: int | None,
         *,
         endpoint: str | None = None,
+        network_mode: str | None = None,
         idle_only: bool = False,
         max_points: int = 360,
         now_ts: float | None = None,
@@ -694,7 +785,7 @@ class PingHistoryStore:
                 use_hourly = h > (DETAIL_RETENTION_DAYS * 24)
 
             raw_curr = self._fetch_raw_buckets_locked(
-                start_ts, now, endpoint=endpoint, use_hourly=use_hourly
+                start_ts, now, endpoint=endpoint, network_mode=network_mode, use_hourly=use_hourly
             )
             filtered_curr = self._apply_idle_filter(raw_curr, idle_only)
 
@@ -705,7 +796,11 @@ class PingHistoryStore:
                 prev_start = start_ts - span
                 prev_end = start_ts - 1
                 raw_prev = self._fetch_raw_buckets_locked(
-                    prev_start, prev_end, endpoint=endpoint, use_hourly=(hours * 2 > DETAIL_RETENTION_DAYS * 24)
+                    prev_start,
+                    prev_end,
+                    endpoint=endpoint,
+                    network_mode=network_mode,
+                    use_hourly=(hours * 2 > DETAIL_RETENTION_DAYS * 24),
                 )
                 filtered_prev = self._apply_idle_filter(raw_prev, idle_only)
                 prev_sum = self._compute_summary(filtered_prev)
@@ -725,6 +820,7 @@ class PingHistoryStore:
         hours: int | None,
         *,
         endpoint: str | None = None,
+        network_mode: str | None = None,
         idle_only: bool = False,
         now_ts: float | None = None,
     ) -> list[HourlyProfileEntry]:
@@ -743,7 +839,7 @@ class PingHistoryStore:
                 use_hourly = h > (DETAIL_RETENTION_DAYS * 24)
 
             raw = self._fetch_raw_buckets_locked(
-                start_ts, now, endpoint=endpoint, use_hourly=use_hourly
+                start_ts, now, endpoint=endpoint, network_mode=network_mode, use_hourly=use_hourly
             )
             filtered = self._apply_idle_filter(raw, idle_only)
 
@@ -794,12 +890,36 @@ class PingHistoryStore:
                 logger.warning("Failed to list ping history endpoints: %s", exc)
                 return []
 
+    def list_network_modes(self) -> list[str]:
+        """Return ordered list of distinct network_mode values present in the database."""
+        with self._lock:
+            if not self.db_exists():
+                return []
+            if not self._ensure_open_locked() or self._conn is None:
+                return []
+            try:
+                rows = self._conn.execute(
+                    """
+                    SELECT DISTINCT network_mode FROM ping_minute_stats
+                    UNION
+                    SELECT DISTINCT network_mode FROM ping_hourly_stats
+                    UNION
+                    SELECT DISTINCT network_mode FROM health_events
+                    """
+                ).fetchall()
+                found = {normalize_network_mode(str(r[0])) for r in rows if r[0]}
+                return [m for m in _NETWORK_MODE_ORDER if m in found]
+            except sqlite3.Error as exc:
+                logger.warning("Failed to list ping history network modes: %s", exc)
+                return []
+
     def export_csv(
         self,
         target_path: Path,
         hours: int | None,
         *,
         endpoint: str | None = None,
+        network_mode: str | None = None,
         idle_only: bool = False,
         now_ts: float | None = None,
     ) -> int:
@@ -817,7 +937,7 @@ class PingHistoryStore:
                     start_ts = now - (h * 3600)
                     use_hourly = h > (DETAIL_RETENTION_DAYS * 24)
                 raw = self._fetch_raw_buckets_locked(
-                    start_ts, now, endpoint=endpoint, use_hourly=use_hourly
+                    start_ts, now, endpoint=endpoint, network_mode=network_mode, use_hourly=use_hourly
                 )
                 buckets = self._apply_idle_filter(raw, idle_only)
 
@@ -828,11 +948,15 @@ class PingHistoryStore:
         hours: int | None,
         *,
         severe_only: bool = False,
+        network_mode: str | None = None,
         limit: int = 200,
         now_ts: float | None = None,
     ) -> tuple[list[HealthEvent], HealthChronicleSummary]:
-        """Query recorded health events and availability summary for the requested window."""
+        """Query recorded health events and exact availability summary across the full window."""
         now = int(time.time() if now_ts is None else now_ts)
+        mode_filter = normalize_network_mode(network_mode) if network_mode else None
+        severe_placeholders = ", ".join("?" for _ in _SEVERE_STATUSES)
+
         with self._lock:
             if not self.db_exists():
                 return [], HealthChronicleSummary()
@@ -840,21 +964,49 @@ class PingHistoryStore:
                 return [], HealthChronicleSummary()
 
             start_ts = 0 if hours is None else max(0, now - max(1, int(hours)) * 3600)
+            base_where = "(end_ts IS NULL OR end_ts >= ?) AND start_ts <= ?"
+            base_params: list[object] = [start_ts, now]
+            if mode_filter:
+                base_where += " AND network_mode = ?"
+                base_params.append(mode_filter)
+
+            list_where = base_where
+            list_params = list(base_params)
+            if severe_only:
+                list_where += f" AND status IN ({severe_placeholders})"
+                list_params.extend(_SEVERE_STATUSES)
+
             try:
                 rows = self._conn.execute(
-                    """
+                    f"""
                     SELECT * FROM health_events
-                    WHERE (end_ts IS NULL OR end_ts >= ?) AND start_ts <= ?
-                    ORDER BY start_ts DESC
+                    WHERE {list_where}
+                    ORDER BY start_ts DESC, id DESC
                     LIMIT ?
                     """,
-                    (start_ts, now, max(1, int(limit))),
+                    [*list_params, max(1, int(limit))],
                 ).fetchall()
 
-                # Estimate monitored span from recorded buckets in the same window
+                total_matching_events = int(
+                    self._conn.execute(
+                        f"SELECT COUNT(*) FROM health_events WHERE {list_where}",
+                        list_params,
+                    ).fetchone()[0]
+                )
+
+                severe_rows = self._conn.execute(
+                    f"""
+                    SELECT start_ts, end_ts, status FROM health_events
+                    WHERE {base_where} AND status IN ({severe_placeholders})
+                    ORDER BY start_ts ASC, id ASC
+                    """,
+                    [*base_params, *_SEVERE_STATUSES],
+                ).fetchall()
+
+                # Estimate monitored span from recorded buckets in the same window & network mode
                 use_hourly = hours is None or int(hours) > (DETAIL_RETENTION_DAYS * 24)
                 raw_buckets = self._fetch_raw_buckets_locked(
-                    start_ts, now, endpoint=None, use_hourly=use_hourly
+                    start_ts, now, endpoint=None, network_mode=mode_filter, use_hourly=use_hourly
                 )
                 monitored_sec = sum(b.bucket_seconds for b in raw_buckets)
             except sqlite3.Error as exc:
@@ -864,7 +1016,7 @@ class PingHistoryStore:
         def _int_bool(v: object) -> bool | None:
             return None if v is None else bool(int(v))
 
-        all_events = [
+        events = [
             HealthEvent(
                 id=int(r["id"]),
                 start_ts=int(r["start_ts"]),
@@ -876,26 +1028,34 @@ class PingHistoryStore:
                 ipv4_ok=_int_bool(r["ipv4_ok"]),
                 ipv6_ok=_int_bool(r["ipv6_ok"]),
                 dns_ok=_int_bool(r["dns_ok"]),
+                network_mode=normalize_network_mode(
+                    str(r["network_mode"]) if "network_mode" in r.keys() and r["network_mode"] is not None else None
+                ),
             )
             for r in rows
         ]
 
-        severe_statuses = {"offline", "zombie_wan", "dns_error", "lan_error"}
-        outage_statuses = {"offline", "zombie_wan", "lan_error"}
-
-        # Compute downtime & uptime across all events overlapping the window
-        total_downtime = 0
+        # Compute exact outage count & merged downtime across ALL severe events in the window
         outage_count = 0
-        for ev in all_events:
-            if ev.status in outage_statuses:
+        downtime_intervals: list[tuple[int, int]] = []
+        for r in severe_rows:
+            if str(r["status"]) in _OUTAGE_STATUSES:
                 outage_count += 1
-            if ev.status in severe_statuses:
-                ev_start = max(start_ts, ev.start_ts)
-                ev_end = min(now, ev.end_ts if ev.end_ts is not None else now)
-                if ev_end > ev_start:
-                    total_downtime += ev_end - ev_start
+            ev_start = max(start_ts, int(r["start_ts"]))
+            ev_end = min(now, int(r["end_ts"]) if r["end_ts"] is not None else now)
+            if ev_end > ev_start:
+                downtime_intervals.append((ev_start, ev_end))
 
-        if monitored_sec <= 0 and all_events:
+        merged_intervals: list[tuple[int, int]] = []
+        for s_ts, e_ts in sorted(downtime_intervals):
+            if merged_intervals and s_ts <= merged_intervals[-1][1]:
+                prev_s, prev_e = merged_intervals[-1]
+                merged_intervals[-1] = (prev_s, max(prev_e, e_ts))
+            else:
+                merged_intervals.append((s_ts, e_ts))
+        total_downtime = sum(e_ts - s_ts for s_ts, e_ts in merged_intervals)
+
+        if monitored_sec <= 0 and (total_matching_events > 0 or total_downtime > 0):
             monitored_sec = max(total_downtime, (now - start_ts) if start_ts > 0 else total_downtime)
         effective_monitored = max(monitored_sec, total_downtime)
         if effective_monitored > 0:
@@ -903,15 +1063,14 @@ class PingHistoryStore:
         else:
             uptime_pct = 100.0
 
-        filtered = [ev for ev in all_events if (not severe_only or ev.status in severe_statuses)]
         summary = HealthChronicleSummary(
             uptime_pct=uptime_pct,
-            total_events=len(filtered),
+            total_events=total_matching_events,
             outage_events=outage_count,
             total_downtime_sec=total_downtime,
             monitored_sec=effective_monitored,
         )
-        return filtered, summary
+        return events, summary
 
     def export_events_csv(
         self,
@@ -919,11 +1078,18 @@ class PingHistoryStore:
         hours: int | None,
         *,
         severe_only: bool = False,
+        network_mode: str | None = None,
         now_ts: float | None = None,
     ) -> int:
         """Export recorded health events to a UTF-8 semicolon-delimited CSV file."""
         now = int(time.time() if now_ts is None else now_ts)
-        events, _ = self.query_health_events(hours, severe_only=severe_only, limit=10_000, now_ts=now)
+        events, _ = self.query_health_events(
+            hours,
+            severe_only=severe_only,
+            network_mode=network_mode,
+            limit=10_000,
+            now_ts=now,
+        )
         return write_events_csv(target_path, events, now)
 
     def delete_database(self) -> None:

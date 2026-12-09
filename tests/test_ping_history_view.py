@@ -179,3 +179,39 @@ class TestPingHistoryView(unittest.TestCase):
                 dlg.deleteLater()
                 _app.processEvents()
                 store.close()
+
+    def test_network_mode_filter_combo_separates_local_and_vpn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ping_history.db"
+            cfg = AppConfig()
+            cfg.enable_ping_history = True
+            store = PingHistoryStore(db_path=db_path, enabled=True)
+            now = (int(time.time()) // 60) * 60
+            for i in range(6):
+                store.record_sample(18.0, 1.5, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", lan_ping_ms=2.0, network_mode="local", now_ts=now - 300 + i)
+            for i in range(6):
+                store.record_sample(84.0, 10.0, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", lan_ping_ms=76.0, network_mode="vpn", now_ts=now - 180 + i)
+            store.flush(min_samples=1)
+
+            tab = PingHistoryTab(cfg, store=store)
+            try:
+                tab.refresh_data()
+                self.assertFalse(tab.cmb_network_mode.isHidden())
+                self.assertGreaterEqual(tab.cmb_network_mode.count(), 3)
+
+                idx_local = tab.cmb_network_mode.findData("local")
+                self.assertGreaterEqual(idx_local, 0)
+                tab.cmb_network_mode.setCurrentIndex(idx_local)
+                _app.processEvents()
+                self.assertIn("18,0", tab._kpi_ping_val.text())
+
+                idx_vpn = tab.cmb_network_mode.findData("vpn")
+                self.assertGreaterEqual(idx_vpn, 0)
+                tab.cmb_network_mode.setCurrentIndex(idx_vpn)
+                _app.processEvents()
+                self.assertIn("84,0", tab._kpi_ping_val.text())
+            finally:
+                tab.set_active(False)
+                tab.deleteLater()
+                _app.processEvents()
+                store.close()

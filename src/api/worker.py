@@ -12,6 +12,7 @@ from src.api.internet_health import InternetHealthMonitor
 from src.api.local_traffic import LocalTrafficMonitor
 from src.api.models import OnlineCounterStats, TrafficSample
 from src.api.net_health import NetworkHealthMonitor, set_shutting_down
+from src.api.network_context import classify_network_mode, has_active_vpn_interface
 from src.api.ping_history import PingHistoryStore
 from src.api.upnp_client import FritzUpnpClient
 from src.config import AppConfig, get_config_dir
@@ -53,10 +54,19 @@ class PollingWorker(QObject):
         self._counter_tick: int = 0
         self._last_upnp_probe_ts: float = 0.0
         self._box_unreachable: bool = False
+        self._vpn_active: bool = False
+        self._last_vpn_check_ts: float = -999.0
         self._busy = False
         self._stopped = False
 
     UPNP_RETRY_COOLDOWN_SEC: float = 10.0
+    VPN_CHECK_INTERVAL_SEC: float = 10.0
+
+    def _is_vpn_active(self, now_mono: float) -> bool:
+        if (now_mono - self._last_vpn_check_ts) >= self.VPN_CHECK_INTERVAL_SEC:
+            self._vpn_active = has_active_vpn_interface()
+            self._last_vpn_check_ts = now_mono
+        return self._vpn_active
 
     def stop(self) -> None:
         """Immediately mark worker as stopped to abort pending/future polls during OS shutdown."""
@@ -217,6 +227,12 @@ class PollingWorker(QObject):
                     sample.local_pc_upload_bps = min(sample.upload_bps, pc_up)
 
             line_util = self._compute_line_utilization(sample)
+            sample.network_mode = classify_network_mode(
+                box_reachable=sample.box_reachable,
+                is_local_fallback=sample.is_local_fallback,
+                vpn_active=self._is_vpn_active(now),
+                is_foreign_box=sample.is_foreign_box,
+            )
 
             self.ping_history.configure(
                 enabled=self.config.enable_ping_history,
@@ -261,6 +277,7 @@ class PollingWorker(QObject):
                     lan_ping_ms=sample.health.lan_ping_ms,
                     dns_ms=sample.dns_ms,
                     dns_ok=sample.health.dns_ok,
+                    network_mode=sample.network_mode,
                 )
             if (
                 self.config.enable_internet_health
@@ -276,6 +293,7 @@ class PollingWorker(QObject):
                     ipv4_ok=h.ipv4_ok,
                     ipv6_ok=h.ipv6_ok,
                     dns_ok=h.dns_ok,
+                    network_mode=sample.network_mode,
                 )
 
             if not self._stopped:

@@ -10,9 +10,11 @@ import sqlite3
 
 from src.api.ping_history_models import (
     IDLE_UTIL_MAX,
+    NETWORK_MODE_UNKNOWN,
     HealthEvent,
     PingHistoryBucket,
     PingHistorySummary,
+    normalize_network_mode,
 )
 
 
@@ -40,6 +42,7 @@ class _ActiveMinuteBuffer:
     __slots__ = (
         "bucket_ts",
         "endpoint",
+        "network_mode",
         "sample_count",
         "loss_count",
         "pings",
@@ -52,9 +55,10 @@ class _ActiveMinuteBuffer:
         "util_sum",
     )
 
-    def __init__(self, bucket_ts: int, endpoint: str) -> None:
+    def __init__(self, bucket_ts: int, endpoint: str, network_mode: str = NETWORK_MODE_UNKNOWN) -> None:
         self.bucket_ts = bucket_ts
         self.endpoint = endpoint
+        self.network_mode = normalize_network_mode(network_mode)
         self.sample_count = 0
         self.loss_count = 0
         self.pings: list[float] = []
@@ -161,11 +165,14 @@ class _ActiveMinuteBuffer:
             dns_median=dns_median,
             dns_p95=dns_p95,
             dns_fail_count=self.dns_fail_count,
+            network_mode=self.network_mode,
         )
 
 
 def row_to_bucket(row: sqlite3.Row, bucket_seconds: int) -> PingHistoryBucket:
     """Convert a SQLite row from minute/hourly stats into a PingHistoryBucket."""
+    keys = row.keys()
+    raw_mode = row["network_mode"] if "network_mode" in keys else NETWORK_MODE_UNKNOWN
     return PingHistoryBucket(
         bucket_ts=int(row["bucket_ts"]),
         endpoint=str(row["endpoint"]),
@@ -187,6 +194,7 @@ def row_to_bucket(row: sqlite3.Row, bucket_seconds: int) -> PingHistoryBucket:
         dns_median=row["dns_median"],
         dns_p95=row["dns_p95"],
         dns_fail_count=int(row["dns_fail_count"] or 0),
+        network_mode=normalize_network_mode(str(raw_mode) if raw_mode is not None else None),
     )
 
 
@@ -218,6 +226,7 @@ def aggregate_rows(
     dns_meds: list[float] = []
     dns_p95s: list[float] = []
     total_dns_fails = 0
+    mode_weights: dict[str, int] = {}
 
     for r in rows:
         if isinstance(r, PingHistoryBucket):
@@ -229,6 +238,7 @@ def aggregate_rows(
             ipmed, ijavg = r.idle_ping_median, r.idle_jitter_avg
             util = r.avg_util_pct
             lmed, dmed, dp95, dfail = r.lan_ping_median, r.dns_median, r.dns_p95, r.dns_fail_count
+            nmode = normalize_network_mode(r.network_mode)
         else:
             sc = int(r["sample_count"])
             lc = int(r["loss_count"])
@@ -241,6 +251,11 @@ def aggregate_rows(
             dmed = r["dns_median"]
             dp95 = r["dns_p95"]
             dfail = int(r["dns_fail_count"] or 0)
+            r_keys = r.keys()
+            raw_m = r["network_mode"] if "network_mode" in r_keys else NETWORK_MODE_UNKNOWN
+            nmode = normalize_network_mode(str(raw_m) if raw_m is not None else None)
+
+        mode_weights[nmode] = mode_weights.get(nmode, 0) + max(1, sc)
 
         total_samples += sc
         total_losses += lc
@@ -302,6 +317,13 @@ def aggregate_rows(
     dns_median = round(_median(sorted(dns_meds)), 2) if dns_meds else None
     dns_p95 = round(_percentile(sorted(dns_p95s), 0.95), 2) if dns_p95s else None
 
+    known_modes = {k: v for k, v in mode_weights.items() if k != NETWORK_MODE_UNKNOWN}
+    dominant_mode = (
+        max(known_modes.items(), key=lambda kv: kv[1])[0]
+        if known_modes
+        else (max(mode_weights.items(), key=lambda kv: kv[1])[0] if mode_weights else NETWORK_MODE_UNKNOWN)
+    )
+
     return PingHistoryBucket(
         bucket_ts=bucket_ts,
         endpoint=endpoint,
@@ -323,6 +345,7 @@ def aggregate_rows(
         dns_median=dns_median,
         dns_p95=dns_p95,
         dns_fail_count=total_dns_fails,
+        network_mode=dominant_mode,
     )
 
 
@@ -355,6 +378,7 @@ def apply_idle_filter(buckets: list[PingHistoryBucket], idle_only: bool) -> list
                     dns_median=b.dns_median,
                     dns_p95=b.dns_p95,
                     dns_fail_count=b.dns_fail_count,
+                    network_mode=b.network_mode,
                 )
             )
         else:
@@ -381,6 +405,7 @@ def apply_idle_filter(buckets: list[PingHistoryBucket], idle_only: bool) -> list
                     dns_median=b.dns_median,
                     dns_p95=b.dns_p95,
                     dns_fail_count=b.dns_fail_count,
+                    network_mode=b.network_mode,
                 )
             )
     return filtered
@@ -482,6 +507,7 @@ def write_buckets_csv(output_path: Path, buckets: list[PingHistoryBucket]) -> in
                 "dns_median_ms",
                 "dns_p95_ms",
                 "dns_fail_count",
+                "network_mode",
             ]
         )
         for b in buckets:
@@ -509,6 +535,7 @@ def write_buckets_csv(output_path: Path, buckets: list[PingHistoryBucket]) -> in
                     b.dns_median if b.dns_median is not None else "",
                     b.dns_p95 if b.dns_p95 is not None else "",
                     b.dns_fail_count,
+                    b.network_mode,
                 ]
             )
     return len(buckets)
@@ -531,6 +558,7 @@ def write_events_csv(output_path: Path, events: list[HealthEvent], now_ts: int) 
                 "ipv4_ok",
                 "ipv6_ok",
                 "dns_ok",
+                "network_mode",
             ]
         )
         for ev in events:
@@ -552,6 +580,7 @@ def write_events_csv(output_path: Path, events: list[HealthEvent], now_ts: int) 
                     "" if ev.ipv4_ok is None else ev.ipv4_ok,
                     "" if ev.ipv6_ok is None else ev.ipv6_ok,
                     "" if ev.dns_ok is None else ev.dns_ok,
+                    ev.network_mode,
                 ]
             )
     return len(events)

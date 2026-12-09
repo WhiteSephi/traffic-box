@@ -5,6 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
+from src.api.network_context import (
+    NETWORK_MODE_LABELS,
+    NETWORK_MODE_LOCAL,
+    NETWORK_MODE_REMOTE,
+    NETWORK_MODE_UNKNOWN,
+    NETWORK_MODE_VPN,
+    format_network_mode,
+    normalize_network_mode,
+)
+
 DETAIL_RETENTION_DAYS: int = 30
 IDLE_UTIL_MAX: float = 0.40
 
@@ -33,6 +43,7 @@ class PingHistoryBucket:
     dns_median: float | None = None
     dns_p95: float | None = None
     dns_fail_count: int = 0
+    network_mode: str = NETWORK_MODE_UNKNOWN
 
     @property
     def loss_pct(self) -> float:
@@ -85,6 +96,7 @@ class HealthEvent:
     ipv4_ok: bool | None = None
     ipv6_ok: bool | None = None
     dns_ok: bool | None = None
+    network_mode: str = NETWORK_MODE_UNKNOWN
 
     def duration_seconds(self, now_ts: int | None = None) -> int:
         """Return incident duration in seconds (using now_ts if still ongoing)."""

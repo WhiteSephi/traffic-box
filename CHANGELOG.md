@@ -4,6 +4,21 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.4.0] - 2026-12-09
+### Added
+- **Datenschutzfreundlicher Netzwerk-Kontext in der Langzeitstatistik (`src/api/network_context.py`, `src/api/ping_history.py`, `src/api/worker.py`, `src/ui/ping_history_view.py`, `src/ui/ping_history_charts.py`, `src/ui/health_dialog.py`):**
+  - Klassifiziert Messungen und Störungs-Ereignisse automatisch und ohne Speicherung von SSIDs oder IPs in **`Heimnetz` (`local`)**, **`Unterwegs` (`remote`**, inkl. fremder FRITZ!Boxen über `is_foreign_box`) und **`VPN / Tunnel` (`vpn`)** (erkennt unter Linux auch benutzerdefinierte WireGuard-Interfaces über `/sys/class/net` `DEVTYPE=wireguard` / `ARPHRD_NONE` ohne Subprozesse sowie VPN-Adapter unter Windows).
+  - Bestehende `ping_history.db`-Datenbanken werden automatisch per `ALTER TABLE` erweitert (`network_mode`, Alt-Daten bleiben als `Unbekannt` erhalten); der CSV-Export enthält nun ebenfalls die Spalte `network_mode`.
+  - Neues **Netzwerk-Filter-Dropdown** (*Alle Netze / Heimnetz / Unterwegs / VPN / Tunnel*) im Tab *Langzeitstatistik*, das Verlauf, KPIs, Vorperioden-Vergleich, 00–23-Uhr-Tageszeitprofil, Störungs-Chronik und CSV-Exporte konsistent trennt.
+  - Klarere VPN-Beschriftung im Hover-Tooltip des Verlaufsgraphen (*„FRITZ!Box (VPN)“* statt *„LAN-Ping“*), in den Chronik-Karten sowie in Stufe 1 der Live-Diagnose (*„FRITZ!Box (VPN) … UPnP & Sync OK (via VPN)“*).
+### Fixed
+- **Störungs-Chronik & Verfügbarkeit (`src/api/ping_history.py`):**
+  - `query_health_events()` wendet den Filter *„Nur Ausfälle & DNS“* (`severe_only`) und den Netzwerk-Filter nun direkt in SQL *vor* `LIMIT` an und berechnet `uptime_pct`, `outage_events`, `total_downtime_sec` (mit Intervall-Merge gegen Überlappung) sowie `total_events` exakt über den gesamten Zeitraum statt nur über die letzten 200 Einträge.
+  - Anti-Flapping in `record_health_status()`: Bei durchgehendem `degraded`-Status werden schnelle Tag-Wechsel (z. B. `Hoher Ping` ↔ `DNS langsam` oder `Verlust 78%` ↔ `Verlust 67%`) nicht mehr in Dutzende Einzel-Events zersplittert, sondern als eine Episode zusammengehalten (mit automatischer Eskalation auf das schwerste Symptom).
+  - `PRAGMA journal_size_limit=1048576` (1 MB) und `PRAGMA wal_checkpoint(TRUNCATE)` beim 6-Stunden-Rollup sowie beim Schließen verhindern dauerhaft auf mehrere Megabyte anwachsende `ping_history.db-wal`-Dateien.
+- **Filter-Combo in der Langzeitstatistik (`src/ui/ping_history_view.py`):**
+  - `_selected_endpoint()` und `_selected_network_mode()` prüfen nun `isHidden()` statt `isVisible()`, sodass Filter auch vor dem ersten Anzeigen des Tabs zuverlässig greifen.
+
 ## [1.3.5] - 2026-12-01
 ### Fixed
 - **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`):**
