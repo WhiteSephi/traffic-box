@@ -4,6 +4,12 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.5.0] - 2026-12-09
+### Added
+- **Langzeitstatistik – „Pausen kürzen“ (`src/config.py`, `src/ui/ping_history_charts.py`, `src/ui/ping_history_view.py`):**
+  - Neue, dauerhaft in `config.json` gespeicherte Option **`Pausen kürzen`** (`ping_history_compress_gaps`) neben *„Nur Ruhelast“*.
+  - Komprimiert längere Datenlücken (z. B. Laptop-Ruhezustand, Nachtpausen oder ausgefilterte Netze) auf schmale, abgedunkelte Trennstreifen mit gestrichelter Linie und kompakter Pausen-Dauer (z. B. `4h`, `2T`), während aktive Messphasen deutlich breiter und detailreicher dargestellt werden (inkl. exaktem Hover-Mapping und echten X-Achsen-Zeitstempeln).
+
 ## [1.4.1] - 2026-12-09
 ### Changed
 - **Haupt-Widget Status-Pill (`src/ui/widget.py`):**

@@ -215,3 +215,46 @@ class TestPingHistoryView(unittest.TestCase):
                 tab.deleteLater()
                 _app.processEvents()
                 store.close()
+
+    def test_compress_gaps_toggle_persists_and_shrinks_pause_width(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ping_history.db"
+            cfg = AppConfig()
+            cfg.enable_ping_history = True
+            cfg.ping_history_compress_gaps = False
+            store = PingHistoryStore(db_path=db_path, enabled=True)
+            now = (int(time.time()) // 60) * 60
+            # Two 5-minute active blocks separated by a 6-hour pause
+            for m in range(5):
+                store.record_sample(20.0, 2.0, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", now_ts=now - (7 * 3600) + m * 60)
+            for m in range(5):
+                store.record_sample(40.0, 4.0, ping_lost=False, line_utilization=0.1, endpoint="1.1.1.1", now_ts=now - 600 + m * 60)
+            store.flush(min_samples=1)
+
+            tab = PingHistoryTab(cfg, store=store)
+            try:
+                tab.refresh_data()
+                self.assertFalse(tab.chk_compress_gaps.isChecked())
+                coords_lin, gaps_lin = tab.graph_widget._compute_x_layout(0.0, 500.0)
+                self.assertEqual(gaps_lin, [])
+                lin_pause_px = coords_lin[5] - coords_lin[4]
+                self.assertGreater(lin_pause_px, 400.0)
+
+                with patch.object(cfg, "save") as mock_save:
+                    tab.chk_compress_gaps.setChecked(True)
+                    _app.processEvents()
+                    self.assertTrue(cfg.ping_history_compress_gaps)
+                    mock_save.assert_called_once()
+
+                coords_cmp, gaps_cmp = tab.graph_widget._compute_x_layout(0.0, 500.0)
+                self.assertEqual(len(gaps_cmp), 1)
+                cmp_pause_px = coords_cmp[5] - coords_cmp[4]
+                self.assertLess(cmp_pause_px, 25.0)
+                # Ensure paintEvent runs cleanly with compressed gaps
+                tab.graph_widget.resize(520, 250)
+                tab.graph_widget.grab()
+            finally:
+                tab.set_active(False)
+                tab.deleteLater()
+                _app.processEvents()
+                store.close()

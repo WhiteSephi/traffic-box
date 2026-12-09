@@ -317,6 +317,13 @@ class PingHistoryTab(QWidget):
         )
         self.chk_idle_only.toggled.connect(lambda _chk: self.refresh_data())
 
+        self.chk_compress_gaps = QCheckBox("Pausen kürzen")
+        self.chk_compress_gaps.setChecked(bool(self.config.ping_history_compress_gaps))
+        self.chk_compress_gaps.setToolTip(
+            "Komprimiert längere Messpausen (z. B. Ruhezustand oder ausgefilterte Netze) auf schmale Trennmarken, damit aktive Phasen mehr Platz im Diagramm erhalten."
+        )
+        self.chk_compress_gaps.toggled.connect(self._on_compress_gaps_toggled)
+
         self.cmb_endpoint = QComboBox()
         self.cmb_endpoint.setToolTip("Nach Ping-Ziel (Endpoint) filtern.")
         self.cmb_endpoint.currentIndexChanged.connect(lambda _idx: self.refresh_data())
@@ -334,6 +341,7 @@ class PingHistoryTab(QWidget):
         self.btn_delete_db.clicked.connect(self._on_delete_db)
 
         filter_row.addWidget(self.chk_idle_only)
+        filter_row.addWidget(self.chk_compress_gaps)
         filter_row.addWidget(self.cmb_endpoint)
         filter_row.addStretch(1)
         filter_row.addWidget(self.btn_export_csv)
@@ -501,6 +509,11 @@ class PingHistoryTab(QWidget):
             self._selected_hours = self._RANGE_OPTIONS[idx][1]
             self.refresh_data()
 
+    def _on_compress_gaps_toggled(self, checked: bool) -> None:
+        self.config.ping_history_compress_gaps = bool(checked)
+        self.config.save()
+        self.refresh_data()
+
     def _enable_recording_now(self) -> None:
         self.config.enable_ping_history = True
         self.config.save()
@@ -640,6 +653,7 @@ class PingHistoryTab(QWidget):
             self._selected_hours,
             show_lan=self.chk_show_lan.isChecked(),
             show_dns=self.chk_show_dns.isChecked(),
+            compress_gaps=self.chk_compress_gaps.isChecked(),
         )
         self.hourly_widget.set_entries(hourly)
 

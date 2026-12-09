@@ -32,6 +32,15 @@ def _fmt_ms(val: float | None, decimals: int = 1) -> str:
     return f"{val:.{decimals}f} ms".replace(".", ",")
 
 
+def _fmt_gap_duration(seconds: int) -> str:
+    s = max(60, int(seconds))
+    if s < 3600:
+        return f"{max(1, s // 60)}m"
+    if s < 86400:
+        return f"{max(1, int(round(s / 3600.0)))}h"
+    return f"{max(1, int(round(s / 86400.0)))}T"
+
+
 class PingHistoryGraphWidget(QWidget):
     """Dual-panel QPainter chart: Ping corridor (Min-p95) + Median + Loss markers, and Jitter."""
 
@@ -44,6 +53,7 @@ class PingHistoryGraphWidget(QWidget):
         self._hours: int | None = 24
         self._show_lan: bool = True
         self._show_dns: bool = False
+        self._compress_gaps: bool = False
         self.setMinimumHeight(220)
         self.setMaximumHeight(320)
         self.setMouseTracking(True)
@@ -59,14 +69,94 @@ class PingHistoryGraphWidget(QWidget):
         *,
         show_lan: bool = True,
         show_dns: bool = False,
+        compress_gaps: bool = False,
     ) -> None:
         self._buckets = list(buckets)
         self._overall_median_ms = overall_median_ms
         self._hours = hours
         self._show_lan = show_lan
         self._show_dns = show_dns
+        self._compress_gaps = bool(compress_gaps)
         self._hover_idx = None
         self.update()
+
+    def _compute_x_layout(
+        self,
+        plot_left: float,
+        plot_width: float,
+    ) -> tuple[list[float], list[tuple[float, float, int]]]:
+        """Compute per-bucket X coordinates and optional compressed-gap markers."""
+        n = len(self._buckets)
+        if n == 0:
+            return [], []
+        if n == 1:
+            return [plot_left + plot_width * 0.5], []
+
+        t0 = self._buckets[0].bucket_ts
+        t1 = self._buckets[-1].bucket_ts
+        if not self._compress_gaps:
+            span = max(60, t1 - t0) if t1 > t0 else max(60, self._buckets[0].bucket_seconds)
+            coords = [
+                plot_left + ((b.bucket_ts - t0) / float(span)) * plot_width
+                for b in self._buckets
+            ]
+            return coords, []
+
+        # Partition buckets into contiguous time runs separated by genuine pauses (> 5x bucket_seconds, min 5m)
+        runs: list[list[int]] = [[0]]
+        gap_durations: list[int] = []
+        for idx in range(1, n):
+            prev_b = self._buckets[idx - 1]
+            curr_b = self._buckets[idx]
+            dt = curr_b.bucket_ts - prev_b.bucket_ts
+            gap_threshold = max(300, max(prev_b.bucket_seconds, curr_b.bucket_seconds) * 5)
+            if dt > gap_threshold:
+                gap_durations.append(dt)
+                runs.append([idx])
+            else:
+                runs[-1].append(idx)
+
+        if len(runs) <= 1:
+            span = max(60, t1 - t0) if t1 > t0 else max(60, self._buckets[0].bucket_seconds)
+            coords = [
+                plot_left + ((b.bucket_ts - t0) / float(span)) * plot_width
+                for b in self._buckets
+            ]
+            return coords, []
+
+        num_gaps = len(runs) - 1
+        gap_px = min(18.0, max(10.0, (plot_width * 0.25) / float(num_gaps)))
+        avail_data_w = max(20.0, plot_width - num_gaps * gap_px)
+
+        # Weight each run by its real duration (with a floor of one bucket so 1-point runs stay visible)
+        run_weights: list[float] = []
+        for run in runs:
+            b_first = self._buckets[run[0]]
+            b_last = self._buckets[run[-1]]
+            dur = max(float(b_first.bucket_seconds), float(b_last.bucket_ts - b_first.bucket_ts + b_last.bucket_seconds))
+            run_weights.append(dur)
+        total_weight = sum(run_weights) or 1.0
+
+        coords = [plot_left] * n
+        compressed_gaps: list[tuple[float, float, int]] = []
+        cursor_x = plot_left
+        for r_idx, run in enumerate(runs):
+            seg_w = (run_weights[r_idx] / total_weight) * avail_data_w
+            if len(run) == 1:
+                coords[run[0]] = cursor_x + seg_w * 0.5
+            else:
+                seg_t0 = self._buckets[run[0]].bucket_ts
+                seg_t1 = self._buckets[run[-1]].bucket_ts
+                seg_span = max(1.0, float(seg_t1 - seg_t0))
+                for i in run:
+                    frac = (self._buckets[i].bucket_ts - seg_t0) / seg_span
+                    coords[i] = cursor_x + frac * seg_w
+            cursor_x += seg_w
+            if r_idx < num_gaps:
+                compressed_gaps.append((cursor_x, cursor_x + gap_px, gap_durations[r_idx]))
+                cursor_x += gap_px
+
+        return coords, compressed_gaps
 
     def leaveEvent(self, event: QEvent) -> None:
         if self._hover_idx is not None:
@@ -86,16 +176,8 @@ class PingHistoryGraphWidget(QWidget):
                 self.update()
             return
 
-        t0 = self._buckets[0].bucket_ts
-        t1 = self._buckets[-1].bucket_ts
-        if t1 <= t0:
-            idx = 0
-        else:
-            target_ts = t0 + ((x - plot_left) / (plot_right - plot_left)) * (t1 - t0)
-            idx = min(
-                range(len(self._buckets)),
-                key=lambda i: abs(self._buckets[i].bucket_ts - target_ts),
-            )
+        x_coords, _ = self._compute_x_layout(plot_left, plot_right - plot_left)
+        idx = min(range(len(x_coords)), key=lambda i: abs(x_coords[i] - x))
         if idx != self._hover_idx:
             self._hover_idx = idx
             self.update()
@@ -166,8 +248,12 @@ class PingHistoryGraphWidget(QWidget):
         t0 = self._buckets[0].bucket_ts
         t1 = self._buckets[-1].bucket_ts
         span = max(60, t1 - t0) if t1 > t0 else max(60, self._buckets[0].bucket_seconds)
+        x_coords, compressed_gaps = self._compute_x_layout(ping_rect.left(), ping_rect.width())
+        x_by_ts = {b.bucket_ts: x_coords[i] for i, b in enumerate(self._buckets)}
 
         def _x_for(ts: int) -> float:
+            if ts in x_by_ts:
+                return x_by_ts[ts]
             if t1 <= t0:
                 return ping_rect.left() + ping_rect.width() * 0.5
             return ping_rect.left() + ((ts - t0) / float(span)) * ping_rect.width()
@@ -333,6 +419,33 @@ class PingHistoryGraphWidget(QWidget):
                 jit_fill,
             )
 
+        # Compressed gap indicators (subtle shaded pause band + dashed separator + duration)
+        if compressed_gaps:
+            gap_bg = QColor(8, 12, 18, 165)
+            gap_pen = QPen(QColor("#475569"), 1.0, Qt.PenStyle.DashLine)
+            gap_font = QFont(font_sm)
+            gap_font.setPointSize(7)
+            gap_fm = QFontMetrics(gap_font)
+            for gx0, gx1, gap_sec in compressed_gaps:
+                gw = max(1.0, gx1 - gx0)
+                gmid = (gx0 + gx1) * 0.5
+                painter.fillRect(QRectF(gx0, ping_rect.top() + 1, gw, ping_rect.height() - 2), gap_bg)
+                painter.fillRect(QRectF(gx0, jit_rect.top() + 1, gw, jit_rect.height() - 2), gap_bg)
+                painter.setPen(gap_pen)
+                painter.drawLine(QPointF(gmid, ping_rect.top() + 1), QPointF(gmid, ping_rect.bottom() - 1))
+                painter.drawLine(QPointF(gmid, jit_rect.top() + 1), QPointF(gmid, jit_rect.bottom() - 1))
+                gap_lbl = _fmt_gap_duration(gap_sec)
+                if gw >= 12.0 and gap_fm.horizontalAdvance(gap_lbl) <= gw + 6.0:
+                    painter.save()
+                    painter.setFont(gap_font)
+                    painter.setPen(QColor("#64748B"))
+                    painter.drawText(
+                        QRectF(gmid - 14.0, ping_rect.bottom() - 14.0, 28.0, 12.0),
+                        Qt.AlignmentFlag.AlignCenter,
+                        gap_lbl,
+                    )
+                    painter.restore()
+
         # Inline legends (drawn after curves/bars so spikes never obscure them)
         ping_legend: list[tuple[str, QColor, Qt.PenStyle | None, str]] = [
             ("line", ping_col, Qt.PenStyle.SolidLine, "Ping"),
@@ -365,7 +478,11 @@ class PingHistoryGraphWidget(QWidget):
         for i in range(ticks):
             frac = i / float(ticks - 1)
             tx = ping_rect.left() + frac * ping_rect.width()
-            ts = int(t0 + frac * span)
+            if compressed_gaps:
+                nearest_idx = min(range(len(x_coords)), key=lambda k: abs(x_coords[k] - tx))
+                ts = self._buckets[nearest_idx].bucket_ts
+            else:
+                ts = int(t0 + frac * span)
             lbl = datetime.fromtimestamp(ts).strftime(fmt)
             align = Qt.AlignmentFlag.AlignCenter
             rx = tx - 40.0

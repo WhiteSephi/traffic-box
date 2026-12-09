@@ -182,6 +182,7 @@ class AppConfig:
     ping_endpoint: str = "1.1.1.1"
     enable_ping_history: bool = False
     ping_history_retention_days: int = 90
+    ping_history_compress_gaps: bool = False
     show_wan_status_pill: bool = True
     enable_dns_monitor: bool = True
     enable_internet_health: bool = True
@@ -292,7 +293,8 @@ class AppConfig:
             "always_on_top", "locked_pos", "snap_to_edges", "compact_mode", "graph_only_mode",
             "switch_up_down", "show_as_bits", "show_peak_rate", "show_guest_rate_labels",
             "show_session_totals", "show_connection_tooltip", "auto_link_scale",
-            "enable_ping_graph", "enable_ping_history", "show_wan_status_pill", "enable_dns_monitor",
+            "enable_ping_graph", "enable_ping_history", "ping_history_compress_gaps",
+            "show_wan_status_pill", "enable_dns_monitor",
             "enable_internet_health", "health_uncached_dns", "debug_logging",
         )
         for b_field in bool_fields:
