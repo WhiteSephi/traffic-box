@@ -85,6 +85,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self._health_dlg: InternetHealthDialog | None = None
         self._in_layout_transition: bool = False
         self._is_quitting: bool = False
+        self._poll_in_flight: bool = False
         self._was_compact: bool = self.config.compact_mode
         self._was_counters: bool = self.config.active_view == "counters"
         self._user_is_moving: bool = False
@@ -318,11 +319,12 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self.request_reload_credentials.connect(self._worker.reload_credentials)
         self.request_health_probe.connect(self._worker.trigger_health_probe)
         self._worker.sample_ready.connect(self._on_sample_received)
+        self._worker.poll_finished.connect(self._on_poll_finished)
 
         self._worker_thread.start()
 
         self._poll_timer = QTimer(self)
-        self._poll_timer.timeout.connect(self.request_poll.emit)
+        self._poll_timer.timeout.connect(self._on_poll_timer_tick)
 
         app = QApplication.instance()
         if isinstance(app, QApplication):
@@ -335,9 +337,18 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
     def _start_polling(self) -> None:
         if self._is_quitting:
             return
-        self.request_poll.emit()
+        self._on_poll_timer_tick()
         interval_ms = max(500, self.config.refresh_interval_sec * 1000)
         self._poll_timer.start(interval_ms)
+
+    def _on_poll_timer_tick(self) -> None:
+        if self._is_quitting or self._poll_in_flight:
+            return
+        self._poll_in_flight = True
+        self.request_poll.emit()
+
+    def _on_poll_finished(self) -> None:
+        self._poll_in_flight = False
 
     def _get_compact_height(self) -> int:
         """Calculate the required compact mode height to prevent element overlapping."""
@@ -945,12 +956,13 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
             if st == HealthStatus.STABLE:
                 if sample.network_mode == "vpn":
                     label = "✓ VPN"
-                elif (
-                    sample.network_mode == "remote"
-                    or sample.is_local_fallback
-                    or sample.is_foreign_box
-                ):
+                elif sample.network_mode == "remote" or sample.is_foreign_box:
                     label = "✓ Unterwegs"
+                elif not sample.box_reachable:
+                    label = "⚠ Box nicht erreichbar"
+                    txt_col, bg_col, border_col, _ = self._get_status_palette(
+                        HealthStatus.DEGRADED, False
+                    )
                 else:
                     label = "✓ Stabil"
             elif st == HealthStatus.DEGRADED:
@@ -981,8 +993,11 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
             return
 
         if sample.is_local_fallback:
-            pal = self._get_status_palette(HealthStatus.DEGRADED, True)
-            self.lbl_wan_pill.setText("⚡ VPN" if sample.network_mode == "vpn" else "⚡ Unterwegs")
+            pal = self._get_status_palette(HealthStatus.DEGRADED, sample.network_mode != "local")
+            if sample.network_mode == "local":
+                self.lbl_wan_pill.setText("⚠ Box nicht erreichbar")
+            else:
+                self.lbl_wan_pill.setText("⚡ VPN" if sample.network_mode == "vpn" else "⚡ Unterwegs")
             self.lbl_wan_pill.setStyleSheet(self._get_pill_style(pal[0], pal[1], pal[2]))
         elif not sample.box_reachable:
             pal = self._get_status_palette(HealthStatus.OFFLINE, False)

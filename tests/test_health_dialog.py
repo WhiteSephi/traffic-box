@@ -313,6 +313,20 @@ class TestInternetHealthDialogAndPill(unittest.TestCase):
         finally:
             dlg.deleteLater()
 
+    def test_build_health_advice_lan_error_with_router_reboot_hint(self) -> None:
+        """LAN_ERROR caused by FRITZ!Box HTTP 500/reboot includes event-log check tip."""
+        sample = TrafficSample(
+            box_reachable=False,
+            health=InternetHealthSnapshot(
+                status=HealthStatus.LAN_ERROR,
+                reason="Router/Gateway (192.168.178.1) nicht erreichbar (FRITZ!Box: HTTP 500) – möglicher Router-Neustart oder Heimnetz-Problem",
+                short_tag="LAN-Problem",
+            ),
+        )
+        headline, bullets = build_health_advice(sample)
+        self.assertIn("Router/Gateway", headline)
+        self.assertTrue(any("Ereignislog" in b for b in bullets))
+
 
 if __name__ == "__main__":
     unittest.main()

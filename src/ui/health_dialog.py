@@ -210,14 +210,22 @@ def build_health_advice(sample: TrafficSample) -> tuple[str, list[str]]:
         )
 
     if st == HealthStatus.LAN_ERROR:
+        tips = [
+            "Das Problem liegt im Heimnetz, nicht beim Internetanbieter.",
+            "WLAN-Verbindung, LAN-Kabel, Switch oder Powerline/Repeater zwischen PC und Router prüfen.",
+            "Prüfen, ob der Router Strom hat oder gerade neu startet.",
+            "Aktive VPN-Clients oder strikte lokale Firewall-Regeln testen, die Gateway-/LAN-Verkehr blockieren könnten.",
+        ]
+        reason_l = h.reason.lower()
+        if "neustart" in reason_l or "fritz!box:" in reason_l:
+            tips.insert(
+                1,
+                "FRITZ!Box-Ereignislog (System → Ereignisse) prüfen – fehlende Einträge vor dem Vorfall deuten auf einen Router-Neustart oder Absturz hin.",
+            )
+        bullets = [tips[0]] + [f"Tipp {idx}: {text}" for idx, text in enumerate(tips[1:], start=1)]
         return (
             "Lokales Netzwerkproblem (Router/Gateway nicht erreichbar)",
-            [
-                "Das Problem liegt im Heimnetz, nicht beim Internetanbieter.",
-                "Tipp 1: WLAN-Verbindung, LAN-Kabel, Switch oder Powerline/Repeater zwischen PC und Router prüfen.",
-                "Tipp 2: Prüfen, ob der Router Strom hat oder gerade neu startet.",
-                "Tipp 3: Aktive VPN-Clients oder strikte lokale Firewall-Regeln testen, die Gateway-/LAN-Verkehr blockieren könnten.",
-            ],
+            bullets,
         )
 
     return (

@@ -224,6 +224,26 @@ def _format_dns_error(error_code: str) -> str:
     return mapping.get(error_code, error_code or "Fehler")
 
 
+def _summarize_router_error(router_error: str) -> str:
+    """Convert raw UPnP/HTTP router error strings into a concise, privacy-safe label."""
+    raw = " ".join((router_error or "").split()).strip()
+    if not raw:
+        return ""
+    lower = raw.lower()
+    if "500" in lower:
+        return "HTTP 500"
+    if "timed out" in lower or "timeout" in lower:
+        return "Timeout"
+    if "refused" in lower:
+        return "Verbindung abgelehnt"
+    if "unreachable" in lower:
+        return "Nicht erreichbar"
+    cleaned = raw.strip("<>").strip()
+    if len(cleaned) > 40:
+        cleaned = cleaned[:37].rstrip() + "…"
+    return cleaned
+
+
 class HealthEvaluator:
     """Deterministic five-state classifier with provider quorum and anti-flap hysteresis."""
 
@@ -294,6 +314,7 @@ class HealthEvaluator:
         jitter_thresh: float | None,
         is_line_saturated: bool,
         last_probe_ts: float,
+        router_error: str = "",
         advance_hysteresis: bool = True,
     ) -> InternetHealthSnapshot:
         """Classify current network measurements into a HealthStatus with hysteresis."""
@@ -333,6 +354,7 @@ class HealthEvaluator:
             p95_thresh=p95_thresh,
             jitter_thresh=jitter_thresh,
             is_line_saturated=is_line_saturated,
+            router_error=router_error,
         )
 
         if candidate != HealthStatus.UNKNOWN:
@@ -434,6 +456,7 @@ class HealthEvaluator:
         p95_thresh: float | None,
         jitter_thresh: float | None,
         is_line_saturated: bool,
+        router_error: str = "",
     ) -> tuple[HealthStatus, str, str, bool]:
         """Determine candidate status without hysteresis. Returns (status, tag, reason, immediate)."""
         # Authoritative FRITZ!Box link down states apply immediately
@@ -464,10 +487,18 @@ class HealthEvaluator:
         )
         if lan_unreachable:
             gw_hint = f" ({gateway_ip})" if gateway_ip else ""
+            err_hint = _summarize_router_error(router_error) if not box_reachable else ""
+            if err_hint:
+                reason = (
+                    f"Router/Gateway{gw_hint} nicht erreichbar "
+                    f"(FRITZ!Box: {err_hint}) – möglicher Router-Neustart oder Heimnetz-Problem"
+                )
+            else:
+                reason = f"Router/Gateway{gw_hint} nicht erreichbar – Problem liegt im Heimnetz, nicht beim ISP"
             return (
                 HealthStatus.LAN_ERROR,
                 "LAN-Problem",
-                f"Router/Gateway{gw_hint} nicht erreichbar – Problem liegt im Heimnetz, nicht beim ISP",
+                reason,
                 False,
             )
         if gateway_ip and lan_loss_pct > self.LAN_LOSS_ERR_PCT:
@@ -655,6 +686,7 @@ class InternetHealthMonitor:
         self._wan_connected: bool = True
         self._is_local_fallback: bool = False
         self._router_host: str = ""
+        self._router_error: str = ""
         self._line_utilization: float = 0.0
 
         # Latest raw probe results from background cycle
@@ -709,6 +741,7 @@ class InternetHealthMonitor:
         wan_connected: bool,
         is_local_fallback: bool,
         router_host: str = "",
+        router_error: str = "",
         line_utilization: float = 0.0,
         ping_enabled: bool = True,
     ) -> InternetHealthSnapshot:
@@ -717,11 +750,13 @@ class InternetHealthMonitor:
         should_spawn = False
 
         with self._lock:
+            box_just_dropped = self._box_reachable and not box_reachable
             self._box_reachable = box_reachable
             self._physical_link_up = physical_link_up
             self._wan_connected = wan_connected
             self._is_local_fallback = is_local_fallback
             self._router_host = router_host.strip()
+            self._router_error = "" if box_reachable else (router_error.strip() or self._router_error)
             self._line_utilization = max(0.0, min(1.0, float(line_utilization)))
 
             if ping_enabled:
@@ -746,10 +781,11 @@ class InternetHealthMonitor:
                 fast_trigger = (
                     snapshot.in_burst_mode
                     or (ping_enabled and wan_consec >= 2)
+                    or (not box_reachable and not is_local_fallback)
                     or (box_reachable and not is_local_fallback and (not physical_link_up or not wan_connected))
                 )
                 due_interval = self.burst_interval_sec if fast_trigger else self.probe_interval_sec
-                if is_first or elapsed >= due_interval:
+                if is_first or box_just_dropped or elapsed >= due_interval:
                     self._in_flight = True
                     should_spawn = True
 
@@ -961,7 +997,11 @@ class InternetHealthMonitor:
                     self._lan_ok = True
                 else:
                     _, _, lan_loss, _, _, _, lan_consec = self._lan_window.stats()
-                    self._lan_ok = lan_consec < 2 and lan_loss <= HealthEvaluator.LAN_LOSS_ERR_PCT
+                    lan_rec_total, lan_rec_losses, *_ = self._lan_window.recent_stats(2)
+                    if lan_rec_total >= 2 and lan_rec_losses == 0:
+                        self._lan_ok = True
+                    else:
+                        self._lan_ok = lan_consec < 2 and lan_loss <= HealthEvaluator.LAN_LOSS_ERR_PCT
             else:
                 self._lan_ok = not (not box_reachable and not is_local_fallback)
 
@@ -1052,6 +1092,10 @@ class InternetHealthMonitor:
 
         if self._gateway_ip and self._lan_window.has_any_success():
             _, _, lan_loss_pct, _, _, _, lan_consec = self._lan_window.stats()
+            lan_rec_total, lan_rec_losses, *_ = self._lan_window.recent_stats(2)
+            if lan_rec_total >= 2 and lan_rec_losses == 0:
+                lan_loss_pct = 0.0
+                lan_consec = 0
         else:
             lan_loss_pct = 0.0
             lan_consec = 0 if self._lan_ok else 2
@@ -1095,5 +1139,6 @@ class InternetHealthMonitor:
             jitter_thresh=self._baseline.jitter_warn_threshold(),
             is_line_saturated=(self._line_utilization >= self.LINE_SATURATION_THRESHOLD),
             last_probe_ts=self._last_probe_wall,
+            router_error=self._router_error,
             advance_hysteresis=advance_hysteresis,
         )

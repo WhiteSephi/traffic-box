@@ -142,10 +142,15 @@ def classify_network_mode(
     is_local_fallback: bool,
     vpn_active: bool,
     is_foreign_box: bool = False,
+    recent_home_box_outage: bool = False,
 ) -> str:
     """Classify current network context without storing SSIDs, hostnames, or IPs."""
     if vpn_active:
         return NETWORK_MODE_VPN
-    if is_local_fallback or not box_reachable or is_foreign_box:
+    if is_foreign_box:
+        return NETWORK_MODE_REMOTE
+    if recent_home_box_outage and not box_reachable:
+        return NETWORK_MODE_LOCAL
+    if is_local_fallback or not box_reachable:
         return NETWORK_MODE_REMOTE
     return NETWORK_MODE_LOCAL

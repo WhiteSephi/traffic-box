@@ -24,6 +24,7 @@ class PollingWorker(QObject):
     """Background worker that polls Fritz!Box UPnP & optional Guest Monitor off the GUI thread."""
 
     sample_ready = Signal(object)
+    poll_finished = Signal()
 
     def __init__(self, config: AppConfig) -> None:
         super().__init__()
@@ -53,6 +54,9 @@ class PollingWorker(QObject):
         self._cached_counters = OnlineCounterStats()
         self._counter_tick: int = 0
         self._last_upnp_probe_ts: float = 0.0
+        self._last_poll_completed_ts: float = -999.0
+        self._last_home_box_ok_ts: float = -9999.0
+        self._last_box_error: str = ""
         self._box_unreachable: bool = False
         self._vpn_active: bool = False
         self._last_vpn_check_ts: float = -999.0
@@ -61,6 +65,8 @@ class PollingWorker(QObject):
 
     UPNP_RETRY_COOLDOWN_SEC: float = 10.0
     VPN_CHECK_INTERVAL_SEC: float = 10.0
+    MIN_POLL_GAP_SEC: float = 0.25
+    HOME_BOX_OUTAGE_GRACE_SEC: float = 300.0
 
     def _is_vpn_active(self, now_mono: float) -> bool:
         if (now_mono - self._last_vpn_check_ts) >= self.VPN_CHECK_INTERVAL_SEC:
@@ -85,9 +91,12 @@ class PollingWorker(QObject):
         """Execute a single network poll and emit the resulting TrafficSample."""
         if self._busy or self._stopped:
             return
+        now = time.monotonic()
+        if (now - self._last_poll_completed_ts) < self.MIN_POLL_GAP_SEC:
+            self.poll_finished.emit()
+            return
         self._busy = True
         try:
-            now = time.monotonic()
             if (
                 self._box_unreachable
                 and (now - self._last_upnp_probe_ts) < self.UPNP_RETRY_COOLDOWN_SEC
@@ -98,6 +107,7 @@ class PollingWorker(QObject):
                     wan_connected=False,
                     is_connected=False,
                     connection_status="Nicht erreichbar",
+                    error_message=self._last_box_error,
                 )
             else:
                 self.upnp.update_target(self.config.fritzbox_host, self.config.upnp_port)
@@ -227,11 +237,24 @@ class PollingWorker(QObject):
                     sample.local_pc_upload_bps = min(sample.upload_bps, pc_up)
 
             line_util = self._compute_line_utilization(sample)
+            vpn_active = self._is_vpn_active(now)
+            if sample.box_reachable and not is_foreign and not vpn_active:
+                self._last_home_box_ok_ts = now
+                self._last_box_error = ""
+            elif not sample.box_reachable and sample.error_message:
+                self._last_box_error = sample.error_message
+
+            recent_home_outage = (
+                not vpn_active
+                and self._last_home_box_ok_ts > -9000.0
+                and (now - self._last_home_box_ok_ts) <= self.HOME_BOX_OUTAGE_GRACE_SEC
+            )
             sample.network_mode = classify_network_mode(
                 box_reachable=sample.box_reachable,
                 is_local_fallback=sample.is_local_fallback,
-                vpn_active=self._is_vpn_active(now),
+                vpn_active=vpn_active,
                 is_foreign_box=sample.is_foreign_box,
+                recent_home_box_outage=recent_home_outage,
             )
 
             self.ping_history.configure(
@@ -254,6 +277,7 @@ class PollingWorker(QObject):
                     wan_connected=sample.wan_connected,
                     is_local_fallback=sample.is_local_fallback,
                     router_host=router_host,
+                    router_error=self._last_box_error,
                     line_utilization=line_util,
                     ping_enabled=self.config.enable_ping_graph,
                 )
@@ -301,7 +325,9 @@ class PollingWorker(QObject):
         except Exception:
             logger.exception("Unexpected error during polling cycle")
         finally:
+            self._last_poll_completed_ts = time.monotonic()
             self._busy = False
+            self.poll_finished.emit()
 
     def _compute_line_utilization(self, sample: TrafficSample) -> float:
         """Compute current WAN utilization ratio in [0.0, 1.0] for baseline bufferbloat guard."""
@@ -339,6 +365,8 @@ class PollingWorker(QObject):
         self._cached_counters = OnlineCounterStats()
         self._counter_tick = 0
         self._last_upnp_probe_ts = 0.0
+        self._last_home_box_ok_ts = -9999.0
+        self._last_box_error = ""
         self._box_unreachable = False
         self.upnp.update_target(self.config.fritzbox_host, self.config.upnp_port)
         self.guest_client.update_credentials(

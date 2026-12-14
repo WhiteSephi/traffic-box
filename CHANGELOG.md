@@ -4,6 +4,14 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.5.3] - 2026-12-14
+### Fixed
+- **Live-Graph & Polling-Queue (`src/ui/widget.py`, `src/api/worker.py`):**
+  - Verhindert das Aufstauen von `QTimer`-Poll-Signalen in der Worker-Queue während längerer Netzwerk-/UPnP-Timeouts (`_poll_in_flight`-Guard + `MIN_POLL_GAP_SEC`), sodass die Timeline nach Ausfällen oder Standby nicht mehr im Zeitraffer nachgeholt wird.
+- **Router-Ausfall & Heimnetz-Verortung (`src/api/network_context.py`, `src/api/worker.py`, `src/api/internet_health.py`, `src/ui/widget.py`, `src/ui/health_dialog.py`):**
+  - Erhält bei einem plötzlichen Ausfall der zuvor erreichbaren Heim-FRITZ!Box den `Heimnetz`-Kontext (5 Minuten Kulanzzeit) statt sofort fälschlich auf `✓ Unterwegs` umzuschalten, und zeigt im Widget stattdessen `⚠ Box nicht erreichbar`.
+  - Löst bei Verbindungsabbruch zur FRITZ!Box sofort eine Health-Probe aus, übernimmt den letzten Router-Fehler (z. B. `FRITZ!Box: HTTP 500`) in Diagnose & Störungs-Chronik samt Hinweis auf möglichen Router-Neustart/Ereignislog und verkürzt die Erholungszeit von `LAN-Problem` auf 2 saubere LAN-Pings in Folge.
+
 ## [1.5.2] - 2026-12-09
 ### Fixed
 - **Diagnose-Dialog → Langzeitstatistik (`src/ui/ping_history_view.py`):**

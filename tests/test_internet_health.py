@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import socket
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -452,6 +453,72 @@ class TestInternetHealthStates(unittest.TestCase):
         self.assertIn("Health status: stable -> zombie_wan", joined)
         self.assertIn("Health status: zombie_wan -> stable", joined)
         self.assertIn("HTTPS canary failed:", joined)
+
+    def test_lan_error_includes_fritzbox_http_500_hint_and_recovers_fast(self) -> None:
+        """LAN_ERROR attributes FRITZ!Box HTTP 500 error and recovers after 2 clean LAN pings."""
+        lan_state = {"ok": False}
+
+        def fake_ping(host: str) -> float | None:
+            return 1.2 if lan_state["ok"] else None
+
+        mon = self._make_monitor(ping_fn=fake_ping, canary_fn=_ok_canary)
+        # Seed initial successful LAN ping so _lan_window.has_any_success() is True
+        lan_state["ok"] = True
+        mon.run_probe_cycle()
+
+        # Router drops with HTTP 500 and LAN ping fails
+        lan_state["ok"] = False
+        with mon._lock:
+            mon._box_reachable = False
+            mon._router_error = "HTTP Error 500: Internal Server Error"
+            mon._router_host = "192.168.178.1"
+
+        mon.run_probe_cycle()
+        snap = mon.run_probe_cycle()
+        self.assertEqual(snap.status, HealthStatus.LAN_ERROR)
+        self.assertIn("FRITZ!Box: HTTP 500", snap.reason)
+        self.assertIn("Neustart", snap.reason)
+
+        # Router comes back online: 2 clean LAN pings clear lan_ok, then hysteresis confirms STABLE
+        lan_state["ok"] = True
+        with mon._lock:
+            mon._box_reachable = True
+            mon._router_error = ""
+
+        mon.run_probe_cycle()
+        mon.run_probe_cycle()
+        snap_recovered = mon.run_probe_cycle()
+        self.assertEqual(snap_recovered.status, HealthStatus.STABLE)
+
+    def test_box_drop_triggers_immediate_probe_spawn(self) -> None:
+        """Dropping from box_reachable=True to False triggers immediate background probe."""
+        mon = self._make_monitor(probe_interval_sec=120)
+        with patch.object(mon, "_spawn_probe_thread") as mock_spawn:
+            # First tick triggers initial probe
+            mon.record_tick(
+                15.0,
+                box_reachable=True,
+                physical_link_up=True,
+                wan_connected=True,
+                is_local_fallback=False,
+                router_host="192.168.178.1",
+            )
+            self.assertEqual(mock_spawn.call_count, 1)
+            with mon._lock:
+                mon._in_flight = False
+                mon._probe_count = 1
+                mon._last_probe_ts = time.monotonic()
+
+            # Sudden box drop should trigger immediately despite 120s interval
+            mon.record_tick(
+                None,
+                box_reachable=False,
+                physical_link_up=False,
+                wan_connected=False,
+                is_local_fallback=True,
+                router_error="HTTP Error 500: Internal Server Error",
+            )
+            self.assertEqual(mock_spawn.call_count, 2)
 
 
 if __name__ == "__main__":

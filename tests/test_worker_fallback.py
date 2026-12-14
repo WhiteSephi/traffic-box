@@ -117,6 +117,74 @@ class TestWorkerLocalFallback(unittest.TestCase):
         self.assertEqual(worker.local_traffic.session_bytes_received, 0)
         self.assertEqual(worker.local_traffic.session_bytes_sent, 0)
 
+    def test_recent_home_box_outage_preserves_local_network_mode_and_error(self) -> None:
+        """If the home FRITZ!Box was recently reachable and then drops with HTTP 500, mode stays 'local'."""
+        worker = self._make_worker(enable_fallback=True)
+        worker.local_traffic.fetch_rates_bps = MagicMock(return_value=(1000.0, 500.0, True))
+        worker._is_vpn_active = MagicMock(return_value=False)
+
+        samples: list[TrafficSample] = []
+        worker.sample_ready.connect(samples.append)
+
+        # 1. Home FRITZ!Box reachable
+        worker.upnp.fetch_sample = MagicMock(
+            return_value=TrafficSample(box_reachable=True, is_connected=True, download_bps=5000.0)
+        )
+        with patch("src.api.worker.time.monotonic", return_value=100.0):
+            worker.poll_once()
+        self.assertEqual(samples[-1].network_mode, "local")
+
+        # 2. FRITZ!Box crashes with HTTP 500
+        worker.upnp.fetch_sample = MagicMock(
+            return_value=TrafficSample(
+                box_reachable=False,
+                is_connected=False,
+                error_message="HTTP Error 500: Internal Server Error",
+            )
+        )
+        with patch("src.api.worker.time.monotonic", return_value=105.0):
+            worker.poll_once()
+        self.assertEqual(samples[-1].network_mode, "local")
+        self.assertEqual(samples[-1].error_message, "HTTP Error 500: Internal Server Error")
+
+        # 3. During UPnP cooldown, error_message and 'local' mode remain preserved
+        with patch("src.api.worker.time.monotonic", return_value=107.0):
+            worker.poll_once()
+        self.assertEqual(samples[-1].network_mode, "local")
+        self.assertEqual(samples[-1].error_message, "HTTP Error 500: Internal Server Error")
+
+        # 4. After grace period expires, falls back to 'remote'
+        with patch("src.api.worker.time.monotonic", return_value=500.0):
+            worker.poll_once()
+        self.assertEqual(samples[-1].network_mode, "remote")
+
+    def test_poll_once_coalesces_queued_bursts_and_emits_finished(self) -> None:
+        """Back-to-back poll_once() calls within MIN_POLL_GAP_SEC are dropped while still emitting poll_finished."""
+        worker = self._make_worker(enable_fallback=True)
+        worker.upnp.fetch_sample = MagicMock(
+            return_value=TrafficSample(box_reachable=True, is_connected=True)
+        )
+
+        samples: list[TrafficSample] = []
+        finished_count = 0
+
+        def _on_finished() -> None:
+            nonlocal finished_count
+            finished_count += 1
+
+        worker.sample_ready.connect(samples.append)
+        worker.poll_finished.connect(_on_finished)
+
+        with patch("src.api.worker.time.monotonic", return_value=100.0):
+            worker.poll_once()
+        with patch("src.api.worker.time.monotonic", return_value=100.05):
+            worker.poll_once()
+        with patch("src.api.worker.time.monotonic", return_value=100.5):
+            worker.poll_once()
+
+        self.assertEqual(len(samples), 2)
+        self.assertEqual(finished_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
