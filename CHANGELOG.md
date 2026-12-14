@@ -5,6 +5,8 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [1.5.3] - 2026-12-14
+### Changed
+- **Langzeitstatistik (`src/config.py`):** Aktiviert **„Pausen kürzen“** (`ping_history_compress_gaps`) standardmäßig (`True`).
 ### Fixed
 - **Live-Graph & Polling-Queue (`src/ui/widget.py`, `src/api/worker.py`):**
   - Verhindert das Aufstauen von `QTimer`-Poll-Signalen in der Worker-Queue während längerer Netzwerk-/UPnP-Timeouts (`_poll_in_flight`-Guard + `MIN_POLL_GAP_SEC`), sodass die Timeline nach Ausfällen oder Standby nicht mehr im Zeitraffer nachgeholt wird.

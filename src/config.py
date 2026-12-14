@@ -182,7 +182,7 @@ class AppConfig:
     ping_endpoint: str = "1.1.1.1"
     enable_ping_history: bool = False
     ping_history_retention_days: int = 90
-    ping_history_compress_gaps: bool = False
+    ping_history_compress_gaps: bool = True
     show_wan_status_pill: bool = True
     enable_dns_monitor: bool = True
     enable_internet_health: bool = True
