@@ -162,6 +162,16 @@ def build_health_advice(sample: TrafficSample) -> tuple[str, list[str]]:
 
     if st == HealthStatus.DNS_ERROR:
         dns_lbl = h.dns_ip or "System-DNS"
+        if h.ipv4_ok is False and h.ipv6_ok is True:
+            return (
+                "IPv4-Ausfall (nur IPv6 aktiv) – DNS-Abfrage ebenfalls fehlgeschlagen",
+                [
+                    f"IPv4-Ziele sind aktuell nicht erreichbar (IPv6 läuft noch) und der aktive DNS ({dns_lbl}) liefert Fehler oder läuft ins Timeout.",
+                    "Ursache ist häufig ein kurzer Aussetzer am DS-Lite-/AFTR-Gateway oder im IPv4-Routing des Providers (nicht zwingend ein lokaler DNS-Defekt).",
+                    "Tipp 1: Kurz abwarten oder in der FRITZ!Box „Neu verbinden“ auslösen, um eine neue IPv4-/AFTR-Verbindung aufzubauen.",
+                    "Tipp 2: Prüfen, ob im Router oder lokalen DNS (AdGuard Home / Pi-hole) zusätzlich IPv6-Upstream-DNS-Server hinterlegt sind.",
+                ],
+            )
         return (
             "Internet per IP erreichbar – lokaler DNS-Server gestört",
             [

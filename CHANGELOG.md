@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.5.4] - 2026-12-15
+### Fixed
+- **Internet-Diagnose & DNS-Ausfall-Erkennung (`src/api/internet_health.py`, `src/ui/widget.py`, `src/ui/health_dialog.py`):**
+  - Unterscheidet bei `DNS_ERROR` nun zwischen einer isolierten lokalen DNS-Störung und einem gleichzeitigen **IPv4-Ausfall bei intaktem IPv6** (`IPv4=0/2`, `IPv6=2/2`, `DNS=timeout`/Fehler): Zeigt in Status-Pill, Tooltip und Diagnose-Tipps **`IPv4 + DNS`** samt Hinweis auf einen möglichen DS-Lite-/AFTR- oder IPv4-Provider-Ausfall an.
+
 ## [1.5.3] - 2026-12-14
 ### Changed
 - **Langzeitstatistik (`src/config.py`):** Aktiviert **„Pausen kürzen“** (`ping_history_compress_gaps`) standardmäßig (`True`).

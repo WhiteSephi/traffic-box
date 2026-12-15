@@ -553,6 +553,13 @@ class HealthEvaluator:
         if dns_enabled and any_https_ok and dns_ok is False:
             err_label = _format_dns_error(dns_error)
             dns_target = dns_ip or "System-DNS"
+            if ipv6_checked and ipv4_total > 0 and ipv6_total > 0 and ipv4_alive is False and ipv6_alive is True:
+                return (
+                    HealthStatus.DNS_ERROR,
+                    "IPv4 + DNS",
+                    f"IPv4 gestört (nur IPv6) & DNS ({dns_target}) fehlgeschlagen ({err_label}) – möglicher DS-Lite-/IPv4-Ausfall",
+                    False,
+                )
             return (
                 HealthStatus.DNS_ERROR,
                 "DNS-Störung",

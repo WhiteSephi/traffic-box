@@ -89,6 +89,21 @@ class TestBuildHealthAdvice(unittest.TestCase):
         self.assertIn("lokaler DNS", h_dns_err)
         self.assertTrue(any("AdGuard" in x for x in b_dns_err))
 
+        # 7b. DNS_ERROR combined with IPv4-only outage (IPv6 still alive)
+        h_v4_dns, b_v4_dns = build_health_advice(
+            TrafficSample(
+                health=InternetHealthSnapshot(
+                    status=HealthStatus.DNS_ERROR,
+                    ipv4_ok=False,
+                    ipv6_ok=True,
+                    dns_ip="192.168.178.1",
+                    dns_error="timeout",
+                )
+            )
+        )
+        self.assertIn("IPv4-Ausfall", h_v4_dns)
+        self.assertTrue(any("DS-Lite" in x or "AFTR" in x for x in b_v4_dns))
+
         # 8. ZOMBIE_WAN
         h_zmb, b_zmb = build_health_advice(
             TrafficSample(health=InternetHealthSnapshot(status=HealthStatus.ZOMBIE_WAN))

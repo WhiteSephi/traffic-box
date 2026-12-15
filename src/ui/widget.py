@@ -970,7 +970,11 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
                 tag = sample.health.short_tag
                 label = f"⚠ {tag}" if (wide and tag) else "⚠ Eingeschränkt"
             elif st == HealthStatus.DNS_ERROR:
-                label = "⚠ DNS-Störung"
+                tag = sample.health.short_tag
+                if tag == "IPv4 + DNS" or (sample.health.ipv4_ok is False and sample.health.ipv6_ok is True):
+                    label = "⚠ IPv4 + DNS"
+                else:
+                    label = "⚠ DNS-Störung"
             elif st == HealthStatus.ZOMBIE_WAN:
                 label = "✕ Kein Internet"
             elif st == HealthStatus.OFFLINE:
@@ -1261,7 +1265,13 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
                 d_err = html.escape(_format_dns_error(h.dns_error))
                 v4_ok, v4_tot = h.ipv4_quorum
                 v4_txt = f"IPv4 {v4_ok}/{v4_tot}" if v4_tot > 0 else "IPv4 n/a"
-                health_lines.append(f"DNS ({d_ip}): {d_err} • {html.escape(v4_txt)}")
+                v6_ok, v6_tot = h.ipv6_quorum
+                if v6_tot > 0 and h.ipv4_ok is False and h.ipv6_ok is True:
+                    health_lines.append(
+                        f"DNS ({d_ip}): {d_err} • {html.escape(v4_txt)} • IPv6 {v6_ok}/{v6_tot}"
+                    )
+                else:
+                    health_lines.append(f"DNS ({d_ip}): {d_err} • {html.escape(v4_txt)}")
             else:
                 lan_rtt = (
                     f"{h.lan_ping_ms:.1f} ms".replace(".", ",")

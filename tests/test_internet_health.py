@@ -221,6 +221,26 @@ class TestInternetHealthStates(unittest.TestCase):
         self.assertEqual(snap2.status, HealthStatus.DEGRADED)
         self.assertEqual(snap2.short_tag, "Nur IPv6")
 
+    def test_ipv4_outage_with_dns_timeout_reports_ipv4_and_dns(self) -> None:
+        def v4_dead(connect_ip: str, server_hostname: str, family: int = socket.AF_INET, **kwargs) -> HttpsCanaryResult:
+            if family == socket.AF_INET:
+                return HttpsCanaryResult(ok=False, error="timeout")
+            return HttpsCanaryResult(ok=True, latency_ms=19.0, status_code=204)
+
+        mon = self._make_monitor(
+            canary_fn=v4_dead,
+            ipv6_fn=lambda: True,
+            dns_fn=lambda srv: DnsQueryResult(ok=False, error="timeout"),
+        )
+        snap = mon.run_probe_cycle()
+        self.assertEqual(snap.status, HealthStatus.DNS_ERROR)
+        self.assertEqual(snap.short_tag, "IPv4 + DNS")
+        self.assertIn("IPv4", snap.reason)
+        self.assertIn("DS-Lite", snap.reason)
+        self.assertFalse(snap.ipv4_ok)
+        self.assertTrue(snap.ipv6_ok)
+        self.assertFalse(snap.dns_ok)
+
     def test_lan_error_on_unreachable_gateway_or_lan_loss(self) -> None:
         mon = self._make_monitor(ping_fn=lambda host: None)
         mon._box_reachable = False
