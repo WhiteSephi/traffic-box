@@ -276,7 +276,7 @@ class PingHistoryTab(QWidget):
         seg_row.addWidget(self.cmb_network_mode)
         main_lay.addLayout(seg_row)
 
-        # Shared Range Toolbar
+        # Shared Range Toolbar + Endpoint filter + CSV-Export
         tb_row = QHBoxLayout()
         tb_row.setSpacing(3)
         self._range_group = QButtonGroup(self)
@@ -296,6 +296,12 @@ class PingHistoryTab(QWidget):
             tb_row.addWidget(btn)
         self._range_group.idClicked.connect(self._on_range_clicked)
         tb_row.addStretch(1)
+
+        self.cmb_endpoint = QComboBox()
+        self.cmb_endpoint.setToolTip("Nach Ping-Ziel (Endpoint) filtern.")
+        self.cmb_endpoint.currentIndexChanged.connect(lambda _idx: self.refresh_data())
+        self.cmb_endpoint.setVisible(False)
+        tb_row.addWidget(self.cmb_endpoint)
         main_lay.addLayout(tb_row)
 
         self.view_stack = _AdaptiveStackedWidget(self)
@@ -309,37 +315,6 @@ class PingHistoryTab(QWidget):
         chart_lay.setContentsMargins(0, 0, 0, 0)
         chart_lay.setSpacing(8)
 
-        filter_row = QHBoxLayout()
-        filter_row.setSpacing(6)
-        self.chk_idle_only = QCheckBox("Nur Ruhelast")
-        self.chk_idle_only.setToolTip(
-            "Nur Ruhelast (< 40 % Auslastung): filtert Zeiten mit hoher Leitungsauslastung aus, um Bufferbloat von echten Leitungsänderungen zu trennen."
-        )
-        self.chk_idle_only.toggled.connect(lambda _chk: self.refresh_data())
-
-        self.cmb_endpoint = QComboBox()
-        self.cmb_endpoint.setToolTip("Nach Ping-Ziel (Endpoint) filtern.")
-        self.cmb_endpoint.currentIndexChanged.connect(lambda _idx: self.refresh_data())
-        self.cmb_endpoint.setVisible(False)
-
-        self.btn_export_csv = QPushButton("CSV-Export")
-        self.btn_export_csv.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_export_csv.setStyleSheet("QPushButton { padding: 3px 8px; min-width: 0px; font-size: 8.2pt; }")
-        self.btn_export_csv.clicked.connect(self._on_export_csv)
-
-        self.btn_delete_db = QPushButton("Löschen")
-        self.btn_delete_db.setToolTip("Gespeicherte Langzeitdaten unwiderruflich löschen.")
-        self.btn_delete_db.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_delete_db.setStyleSheet("QPushButton { padding: 3px 8px; min-width: 0px; font-size: 8.2pt; }")
-        self.btn_delete_db.clicked.connect(self._on_delete_db)
-
-        filter_row.addWidget(self.chk_idle_only)
-        filter_row.addWidget(self.cmb_endpoint)
-        filter_row.addStretch(1)
-        filter_row.addWidget(self.btn_export_csv)
-        filter_row.addWidget(self.btn_delete_db)
-        chart_lay.addLayout(filter_row)
-
         # 4 KPI Cards (2x2 grid so narrow dialog widths never clip horizontally)
         kpi_grid = QGridLayout()
         kpi_grid.setSpacing(6)
@@ -351,7 +326,7 @@ class PingHistoryTab(QWidget):
         self._kpi_loss_val, self._kpi_loss_sub = self._make_kpi_card(kpi_grid, 1, 1, "Paketverlust")
         chart_lay.addLayout(kpi_grid)
 
-        # Overlay & view pills directly above the graph
+        # Overlay, Filter & Export row directly above the graph
         overlay_row = QHBoxLayout()
         overlay_row.setSpacing(5)
         self.chk_show_lan = QPushButton("— LAN")
@@ -380,6 +355,12 @@ class PingHistoryTab(QWidget):
         self.chk_show_dns.setToolTip("DNS-Latenz: Zeichnet die gemessene DNS-Antwortzeit gepunktet im Graph ein.")
         self.chk_show_dns.toggled.connect(lambda _chk: self.refresh_data())
 
+        self.chk_idle_only = QCheckBox("Nur Ruhelast")
+        self.chk_idle_only.setToolTip(
+            "Nur Ruhelast (< 40 % Auslastung): filtert Zeiten mit hoher Leitungsauslastung aus, um Bufferbloat von echten Leitungsänderungen zu trennen."
+        )
+        self.chk_idle_only.toggled.connect(lambda _chk: self.refresh_data())
+
         self.chk_compress_gaps = QPushButton("↹ Pausen kürzen")
         self.chk_compress_gaps.setCheckable(True)
         self.chk_compress_gaps.setChecked(bool(self.config.ping_history_compress_gaps))
@@ -395,10 +376,18 @@ class PingHistoryTab(QWidget):
         )
         self.chk_compress_gaps.toggled.connect(self._on_compress_gaps_toggled)
 
+        self.btn_export_csv = QPushButton("CSV")
+        self.btn_export_csv.setToolTip("Aktuelle Verlaufsdaten als CSV exportieren.")
+        self.btn_export_csv.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_export_csv.setStyleSheet("QPushButton { padding: 3px 8px; min-width: 0px; font-size: 8pt; }")
+        self.btn_export_csv.clicked.connect(self._on_export_csv)
+
         overlay_row.addWidget(self.chk_show_lan)
         overlay_row.addWidget(self.chk_show_dns)
+        overlay_row.addWidget(self.chk_idle_only)
         overlay_row.addStretch(1)
         overlay_row.addWidget(self.chk_compress_gaps)
+        overlay_row.addWidget(self.btn_export_csv)
         chart_lay.addLayout(overlay_row)
 
         # Main Dual Chart

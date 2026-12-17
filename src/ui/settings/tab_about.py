@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, QUrl, Signal, qV
 from PySide6.QtGui import QDesktopServices, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QGridLayout,
     QGroupBox,
@@ -23,8 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 from src import __version__
-from src.config import get_config_dir
-from src.logger import build_github_issue_url, collect_diagnostics_report
+from src.config import get_app_dir, get_config_dir
+from src.logger import build_github_issue_url, collect_diagnostics_report, get_log_dir
 from src.ui.icons import create_ui_icon
 from src.ui.tray import create_router_icon
 from src.updater import (
@@ -178,17 +179,9 @@ class SettingsAboutMixin:
         )
         self.btn_about_issues.clicked.connect(self._on_report_bug_clicked)
 
-        self.btn_about_config_dir = QPushButton("📂 Konfig-Ordner")
-        self.btn_about_config_dir.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_about_config_dir.setToolTip("Öffnet den Konfigurationsordner im Dateimanager")
-        self.btn_about_config_dir.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_config_dir())))
-        )
-
         links_grid.addWidget(self.btn_about_github, 0, 0)
         links_grid.addWidget(self.btn_about_releases, 0, 1)
-        links_grid.addWidget(self.btn_about_issues, 1, 0)
-        links_grid.addWidget(self.btn_about_config_dir, 1, 1)
+        links_grid.addWidget(self.btn_about_issues, 1, 0, 1, 2)
         hero_vlayout.addLayout(links_grid)
         about_layout.addWidget(hero_group)
 
@@ -225,7 +218,60 @@ class SettingsAboutMixin:
 
         about_layout.addWidget(update_group)
 
-        # 3. Compact System & Legal Info Group (QGridLayout respects heightForWidth for wrapped labels)
+        # 3. Diagnose, Logs & Ordner (gebündelt an einem Ort)
+        diag_group = QGroupBox("Diagnose, Logs && Ordner")
+        diag_layout = QVBoxLayout(diag_group)
+        diag_layout.setContentsMargins(12, 10, 12, 10)
+        diag_layout.setSpacing(6)
+
+        self.chk_debug_logging = QCheckBox("Erweitertes Debug-Logging aktivieren")
+        self.chk_debug_logging.setToolTip(
+            "Schreibt detaillierte Diagnose-Ereignisse in eine rotierende Log-Datei "
+            "(max. 3 MB, ohne Passwörter, Benutzernamen oder private IP-Adressen)."
+        )
+        diag_layout.addWidget(self.chk_debug_logging)
+
+        diag_btn_grid = QGridLayout()
+        diag_btn_grid.setSpacing(6)
+
+        self.btn_open_app_dir = QPushButton("📂 Programmordner")
+        self.btn_open_app_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_app_dir.setToolTip(
+            f"Öffnet das aktuelle Programmverzeichnis im Dateimanager ({get_app_dir()})."
+        )
+        self.btn_open_app_dir.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_app_dir())))
+        )
+
+        self.btn_about_config_dir = QPushButton("📂 Konfig-Ordner")
+        self.btn_about_config_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_about_config_dir.setToolTip("Öffnet den Konfigurationsordner im Dateimanager.")
+        self.btn_about_config_dir.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_config_dir())))
+        )
+
+        self.btn_open_logs = QPushButton("📂 Log-Ordner")
+        self.btn_open_logs.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_logs.setToolTip("Öffnet das Verzeichnis mit der lokalen Log-Datei.")
+        self.btn_open_logs.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_log_dir())))
+        )
+
+        self.btn_copy_diag = QPushButton("📋 Diagnose-Bericht")
+        self.btn_copy_diag.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_copy_diag.setToolTip(
+            "Kopiert anonymisierte System-Infos und die letzten Log-Zeilen in die Zwischenablage."
+        )
+        self.btn_copy_diag.clicked.connect(self._copy_diagnostics_to_clipboard)
+
+        diag_btn_grid.addWidget(self.btn_open_app_dir, 0, 0)
+        diag_btn_grid.addWidget(self.btn_about_config_dir, 0, 1)
+        diag_btn_grid.addWidget(self.btn_open_logs, 1, 0)
+        diag_btn_grid.addWidget(self.btn_copy_diag, 1, 1)
+        diag_layout.addLayout(diag_btn_grid)
+        about_layout.addWidget(diag_group)
+
+        # 4. Compact System & Legal Info Group (QGridLayout respects heightForWidth for wrapped labels)
         info_group = QGroupBox("System-Diagnose && Rechtliches")
         info_grid = QGridLayout(info_group)
         info_grid.setContentsMargins(12, 12, 12, 10)

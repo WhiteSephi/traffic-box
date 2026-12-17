@@ -173,20 +173,28 @@ class TestCompactMode(unittest.TestCase):
             mock_x11.assert_called_once()
 
     def test_context_menu_footer_counter_states(self) -> None:
-        """Verify context menu accurately reflects active vs deactivated footer counter."""
+        """Verify context menu accurately reflects display mode and active vs deactivated footer counter."""
         # 1. Active state
         self.widget.config.show_session_totals = True
         self.widget.config.footer_counter_mode = "today"
         menu_active = self.widget._build_context_menu()
         menu_titles = [a.text() for a in menu_active.actions()]
+        self.assertIn("Ansichtsmodus", menu_titles)
         self.assertIn("Footer-Zähler (Zeitraum)", menu_titles)
-        self.assertIn("Footer-Zähler anzeigen", menu_titles)
+        # Redundant top-level toggle removed in favor of Footer-Zähler submenu
+        self.assertNotIn("Footer-Zähler anzeigen", menu_titles)
 
-        act_footer = next(a for a in menu_active.actions() if a.text() == "Footer-Zähler anzeigen")
-        self.assertTrue(act_footer.isChecked())
+        # Display mode submenu options
+        mode_sub = next(
+            a.menu() for a in menu_active.actions() if a.text() == "Ansichtsmodus"
+        )
+        mode_actions = {a.text(): a.isChecked() for a in mode_sub.actions() if not a.isSeparator()}
+        self.assertTrue(mode_actions["Standard (Zahlen + Graph)"])
+        self.assertFalse(mode_actions["Kompakt-Modus (nur Zahlen)"])
+        self.assertFalse(mode_actions["Nur-Graph-Modus (Zahlen ausblenden)"])
 
         # Submenu options
-        footer_sub = act_footer.menu() or next(
+        footer_sub = next(
             a.menu() for a in menu_active.actions() if a.text() == "Footer-Zähler (Zeitraum)"
         )
         sub_actions = {a.text(): a.isChecked() for a in footer_sub.actions() if not a.isSeparator()}
@@ -198,9 +206,6 @@ class TestCompactMode(unittest.TestCase):
         menu_deact = self.widget._build_context_menu()
         menu_deact_titles = [a.text() for a in menu_deact.actions()]
         self.assertIn("Footer-Zähler (Deaktiviert)", menu_deact_titles)
-
-        act_footer_deact = next(a for a in menu_deact.actions() if a.text() == "Footer-Zähler anzeigen")
-        self.assertFalse(act_footer_deact.isChecked())
 
         footer_sub_deact = next(
             a.menu() for a in menu_deact.actions() if a.text() == "Footer-Zähler (Deaktiviert)"
@@ -219,6 +224,16 @@ class TestCompactMode(unittest.TestCase):
         self.widget._toggle_footer_counter(False)
         self.assertFalse(self.widget.config.show_session_totals)
         self.assertTrue(self.widget.lbl_footer.isHidden())
+
+        # 4. Switching between counters and graph_only stays consistent
+        self.widget._switch_active_view("counters")
+        self.assertEqual(self.widget.config.active_view, "counters")
+        self.widget._set_display_mode("graph_only")
+        self.assertTrue(self.widget.config.graph_only_mode)
+        self.assertEqual(self.widget.config.active_view, "graph")
+        self.widget._switch_active_view("counters")
+        self.assertFalse(self.widget.config.graph_only_mode)
+        self.assertEqual(self.widget.config.active_view, "counters")
 
     def test_visual_size_grip_present_and_visible(self) -> None:
         """Verify custom VisualSizeGrip is configured and reacts to locked_pos / compact_mode."""
@@ -517,27 +532,42 @@ class TestCompactMode(unittest.TestCase):
                 footer_sub["Ausblenden (deaktiviert)"].trigger()
                 self.assertFalse(self.widget.config.show_session_totals)
 
-                # Re-opening menu reflects deactivated state and re-enables footer
+                # Re-opening menu reflects deactivated state and re-enables footer via submenu
                 menu_after_hide = self.widget._build_context_menu()
                 actions_after_hide = {
                     a.text(): a for a in menu_after_hide.actions() if not a.isSeparator()
                 }
                 self.assertIn("Footer-Zähler (Deaktiviert)", actions_after_hide)
-                self.assertFalse(actions_after_hide["Footer-Zähler anzeigen"].isChecked())
-                actions_after_hide["Footer-Zähler anzeigen"].trigger()
+                self.assertNotIn("Footer-Zähler anzeigen", actions_after_hide)
+                footer_sub_after = {
+                    a.text(): a
+                    for a in actions_after_hide["Footer-Zähler (Deaktiviert)"].menu().actions()
+                    if not a.isSeparator()
+                }
+                self.assertTrue(footer_sub_after["Ausblenden (deaktiviert)"].isChecked())
+                footer_sub_after["Heute (Online-Zähler)"].trigger()
                 self.assertTrue(self.widget.config.show_session_totals)
 
-                # 7. Checkable display & window toggles
-                actions["Als Bit/s anzeigen (Mbit/s)"].trigger()
-                self.assertTrue(self.widget.config.show_as_bits)
-
-                actions["Kompakt-Modus (nur Zahlen)"].trigger()
+                # 7. Display mode submenu & checkable toggles
+                mode_sub = {
+                    a.text(): a
+                    for a in actions["Ansichtsmodus"].menu().actions()
+                    if not a.isSeparator()
+                }
+                mode_sub["Kompakt-Modus (nur Zahlen)"].trigger()
                 self.assertTrue(self.widget.config.compact_mode)
                 self.assertFalse(self.widget.config.graph_only_mode)
 
-                actions["Nur-Graph-Modus (Zahlen ausblenden)"].trigger()
+                mode_sub["Nur-Graph-Modus (Zahlen ausblenden)"].trigger()
                 self.assertTrue(self.widget.config.graph_only_mode)
                 self.assertFalse(self.widget.config.compact_mode)
+
+                mode_sub["Standard (Zahlen + Graph)"].trigger()
+                self.assertFalse(self.widget.config.compact_mode)
+                self.assertFalse(self.widget.config.graph_only_mode)
+
+                actions["Als Bit/s anzeigen (Mbit/s)"].trigger()
+                self.assertTrue(self.widget.config.show_as_bits)
 
                 orig_top = self.widget.config.always_on_top
                 actions["Immer im Vordergrund"].trigger()

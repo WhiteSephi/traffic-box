@@ -356,6 +356,25 @@ class TrafficBoxWindowMixin:
 
         menu.addSeparator()
 
+        # Display Mode Submenu (exclusive radio group: Standard / Kompakt / Nur-Graph)
+        mode_menu = menu.addMenu("Ansichtsmodus")
+        mode_group = QActionGroup(self)
+        current_mode = (
+            "compact"
+            if self.config.compact_mode
+            else ("graph_only" if self.config.graph_only_mode else "standard")
+        )
+        for m_label, m_key in [
+            ("Standard (Zahlen + Graph)", "standard"),
+            ("Kompakt-Modus (nur Zahlen)", "compact"),
+            ("Nur-Graph-Modus (Zahlen ausblenden)", "graph_only"),
+        ]:
+            act_m = QAction(m_label, self, checkable=True)
+            act_m.setChecked(current_mode == m_key)
+            act_m.triggered.connect(lambda _chk=False, k=m_key: self._set_display_mode(k))
+            mode_group.addAction(act_m)
+            mode_menu.addAction(act_m)
+
         # Scaling Submenu
         scale_menu = menu.addMenu("Graph-Skalierung")
         scale_group = QActionGroup(self)
@@ -370,7 +389,7 @@ class TrafficBoxWindowMixin:
             scale_group.addAction(act)
             scale_menu.addAction(act)
 
-        # Footer Counter Period Submenu
+        # Footer Counter Period Submenu (single place for period & hide/show)
         footer_menu_title = (
             "Footer-Zähler (Zeitraum)"
             if self.config.show_session_totals
@@ -402,25 +421,10 @@ class TrafficBoxWindowMixin:
             footer_group.addAction(act_f)
             footer_menu.addAction(act_f)
 
-        act_footer = QAction("Footer-Zähler anzeigen", self, checkable=True)
-        act_footer.setChecked(self.config.show_session_totals)
-        act_footer.triggered.connect(self._toggle_footer_counter)
-        menu.addAction(act_footer)
-
         act_bits = QAction("Als Bit/s anzeigen (Mbit/s)", self, checkable=True)
         act_bits.setChecked(self.config.show_as_bits)
         act_bits.triggered.connect(self._toggle_bits)
         menu.addAction(act_bits)
-
-        act_compact = QAction("Kompakt-Modus (nur Zahlen)", self, checkable=True)
-        act_compact.setChecked(self.config.compact_mode)
-        act_compact.triggered.connect(self._toggle_compact)
-        menu.addAction(act_compact)
-
-        act_graph_only = QAction("Nur-Graph-Modus (Zahlen ausblenden)", self, checkable=True)
-        act_graph_only.setChecked(self.config.graph_only_mode)
-        act_graph_only.triggered.connect(self._toggle_graph_only)
-        menu.addAction(act_graph_only)
 
         act_top = QAction("Immer im Vordergrund", self, checkable=True)
         act_top.setChecked(self.config.always_on_top)
@@ -482,6 +486,18 @@ class TrafficBoxWindowMixin:
         self.config.save()
         self._on_sample_received(self._last_sample)
 
+    def _set_display_mode(self, mode: str) -> None:
+        """Switch between 'standard', 'compact', and 'graph_only' display modes."""
+        if mode == "compact":
+            self._toggle_compact(True)
+        elif mode == "graph_only":
+            self._toggle_graph_only(True)
+        else:
+            self.config.compact_mode = False
+            self.config.graph_only_mode = False
+            self.config.save()
+            self._apply_config_visuals()
+
     def _toggle_compact(self, checked: bool) -> None:
         self.config.compact_mode = checked
         if checked:
@@ -493,6 +509,7 @@ class TrafficBoxWindowMixin:
         self.config.graph_only_mode = checked
         if checked:
             self.config.compact_mode = False
+            self.config.active_view = "graph"
         self.config.save()
         self._apply_config_visuals()
 

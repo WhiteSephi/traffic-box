@@ -63,7 +63,9 @@ class TestSettingsDialog(unittest.TestCase):
             dlg.txt_host.setText("192.168.1.254")
             dlg.spin_port.setValue(49001)
             dlg.spin_refresh.setValue(4)
+            dlg.chk_show_tooltip.setChecked(False)
             dlg.slider_opacity.setValue(90)
+            dlg.spin_history_sec.setValue(120)
             dlg.chk_compact.setChecked(True)
             dlg.chk_show_bits.setChecked(True)
 
@@ -74,7 +76,9 @@ class TestSettingsDialog(unittest.TestCase):
             self.assertEqual(self.config.fritzbox_host, "192.168.1.254")
             self.assertEqual(self.config.upnp_port, 49001)
             self.assertEqual(self.config.refresh_interval_sec, 4)
+            self.assertFalse(self.config.show_connection_tooltip)
             self.assertEqual(self.config.opacity, 90)
+            self.assertEqual(self.config.history_seconds, 120)
             self.assertTrue(self.config.compact_mode)
             self.assertTrue(self.config.show_as_bits)
         finally:
@@ -115,16 +119,29 @@ class TestSettingsDialog(unittest.TestCase):
             defaults = AppConfig()
 
             # Reset Tab 0 (Allgemein)
+            dlg.spin_refresh.setValue(10)
+            dlg.chk_show_tooltip.setChecked(False)
             dlg.slider_opacity.setValue(30)
             dlg._reset_single_tab(0)
-            self.assertEqual(dlg.slider_opacity.value(), defaults.opacity)
+            self.assertEqual(dlg.spin_refresh.value(), defaults.refresh_interval_sec)
+            self.assertEqual(dlg.chk_show_tooltip.isChecked(), defaults.show_connection_tooltip)
+            # Opacity lives on Tab 2 (Anzeige) and must not be altered by resetting Tab 0
+            self.assertEqual(dlg.slider_opacity.value(), 30)
 
             # Reset Tab 1 (FRITZ!Box)
             dlg.txt_host.setText("custom-host.invalid")
             dlg.spin_port.setValue(1234)
+            dlg.chk_local_fallback.setChecked(False)
             dlg._reset_single_tab(1)
             self.assertEqual(dlg.txt_host.text(), defaults.fritzbox_host)
             self.assertEqual(dlg.spin_port.value(), defaults.upnp_port)
+            self.assertEqual(dlg.chk_local_fallback.isChecked(), defaults.enable_local_fallback)
+
+            # Reset Tab 2 (Anzeige) restores opacity and history_seconds
+            dlg.spin_history_sec.setValue(180)
+            dlg._reset_single_tab(2)
+            self.assertEqual(dlg.slider_opacity.value(), defaults.opacity)
+            self.assertEqual(dlg.spin_history_sec.value(), defaults.history_seconds)
         finally:
             dlg.deleteLater()
 

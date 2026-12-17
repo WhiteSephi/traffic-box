@@ -783,6 +783,8 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self.config.active_view = view_name
         if self.config.compact_mode:
             self.config.compact_mode = False
+        if view_name == "counters" and self.config.graph_only_mode:
+            self.config.graph_only_mode = False
         self.config.save()
         self._apply_config_visuals()
         self.counter_view.update_from_sample(self._last_sample)

@@ -205,6 +205,7 @@ class SettingsDialog(
         self.chk_always_on_top.setChecked(self.config.always_on_top)
         self.chk_locked_pos.setChecked(self.config.locked_pos)
         self.chk_snap_edges.setChecked(self.config.snap_to_edges)
+        self.chk_show_tooltip.setChecked(self.config.show_connection_tooltip)
         self.chk_debug_logging.setChecked(self.config.debug_logging)
         self.chk_switch_up_down.setChecked(self.config.switch_up_down)
         self.chk_show_bits.setChecked(self.config.show_as_bits)
@@ -225,6 +226,7 @@ class SettingsDialog(
 
         idx = self.cmb_scale_mode.findData(self.config.scale_mode)
         self.cmb_scale_mode.setCurrentIndex(max(0, idx))
+        self.spin_history_sec.setValue(self.config.history_seconds)
         self.chk_auto_link.setChecked(self.config.auto_link_scale)
         self.spin_max_down.setValue(self.config.manual_download_mbps)
         self.spin_max_up.setValue(self.config.manual_upload_mbps)
@@ -287,6 +289,7 @@ class SettingsDialog(
         self.config.always_on_top = self.chk_always_on_top.isChecked()
         self.config.locked_pos = self.chk_locked_pos.isChecked()
         self.config.snap_to_edges = self.chk_snap_edges.isChecked()
+        self.config.show_connection_tooltip = self.chk_show_tooltip.isChecked()
         self.config.debug_logging = self.chk_debug_logging.isChecked()
         set_debug_logging(self.config.debug_logging)
         self.config.switch_up_down = self.chk_switch_up_down.isChecked()
@@ -306,6 +309,7 @@ class SettingsDialog(
         self._save_geometry_to_config()
 
         self.config.scale_mode = str(self.cmb_scale_mode.currentData() or "sqrt")
+        self.config.history_seconds = self.spin_history_sec.value()
         self.config.auto_link_scale = self.chk_auto_link.isChecked()
         self.config.manual_download_mbps = self.spin_max_down.value()
         self.config.manual_upload_mbps = self.spin_max_up.value()
@@ -397,11 +401,12 @@ class SettingsDialog(
             self.chk_always_on_top.setChecked(defaults.always_on_top)
             self.chk_locked_pos.setChecked(defaults.locked_pos)
             self.chk_snap_edges.setChecked(defaults.snap_to_edges)
-            self.slider_opacity.setValue(defaults.opacity)
+            self.spin_refresh.setValue(defaults.refresh_interval_sec)
+            self.chk_show_tooltip.setChecked(defaults.show_connection_tooltip)
         elif tab_idx == 1:  # FRITZ!Box
             self.txt_host.setText(defaults.fritzbox_host)
             self.spin_port.setValue(defaults.upnp_port)
-            self.spin_refresh.setValue(defaults.refresh_interval_sec)
+            self.chk_local_fallback.setChecked(defaults.enable_local_fallback)
             self.chk_guest.setChecked(defaults.enable_guest_monitor)
             self.txt_user.setText(defaults.fritz_username)
             self.txt_pass.setText(defaults.fritz_password)
@@ -413,6 +418,7 @@ class SettingsDialog(
             self.slider_opacity.setValue(defaults.opacity)
             idx = self.cmb_scale_mode.findData(defaults.scale_mode)
             self.cmb_scale_mode.setCurrentIndex(max(0, idx))
+            self.spin_history_sec.setValue(defaults.history_seconds)
             self.chk_auto_link.setChecked(defaults.auto_link_scale)
             self.spin_max_down.setValue(defaults.manual_download_mbps)
             self.spin_max_up.setValue(defaults.manual_upload_mbps)
@@ -437,7 +443,6 @@ class SettingsDialog(
             self.btn_col_title.hex_color = defaults.title_color
             self._sync_theme_dropdown_from_buttons()
         elif tab_idx == 3:  # Netzwerk
-            self.chk_local_fallback.setChecked(defaults.enable_local_fallback)
             self.chk_local_pc.setChecked(defaults.enable_local_traffic_monitor)
             self.chk_pc_in_graph.setChecked(defaults.show_local_traffic_in_graph)
             self.chk_pc_in_header.setChecked(defaults.show_local_traffic_in_header)

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -20,8 +19,6 @@ from PySide6.QtWidgets import (
 
 from src.api.fritz_monitor import FritzGuestMonitorClient
 from src.api.upnp_client import FritzUpnpClient
-from src.config import get_app_dir
-from src.logger import get_log_dir
 
 
 class SettingsGeneralFritzMixin:
@@ -77,48 +74,26 @@ class SettingsGeneralFritzMixin:
         win_form.addRow(self.chk_snap_edges)
         gen_layout.addWidget(win_group)
 
-        # Diagnose & Ordner
-        diag_group = QGroupBox("Diagnose && Ordner")
-        diag_layout = QVBoxLayout(diag_group)
-        diag_layout.setContentsMargins(10, 10, 10, 10)
-        diag_layout.setSpacing(6)
+        # Messintervall & Fallback
+        poll_group = QGroupBox("Messintervall && Verhalten")
+        poll_form = QFormLayout(poll_group)
+        poll_form.setContentsMargins(10, 10, 10, 10)
+        poll_form.setVerticalSpacing(6)
 
-        self.chk_debug_logging = QCheckBox("Erweitertes Debug-Logging aktivieren")
-        self.chk_debug_logging.setToolTip(
-            "Schreibt detaillierte Diagnose-Ereignisse in eine rotierende Log-Datei "
-            "(max. 3 MB, ohne Passwörter, Benutzernamen oder private IP-Adressen)."
+        self.spin_refresh = QSpinBox()
+        self.spin_refresh.setRange(1, 60)
+        self.spin_refresh.setSuffix(" Sek.")
+        self.spin_refresh.setToolTip(
+            "Globales Abfrageintervall für Live-Traffic, lokalen PC-Traffic und Live-Ping (Standard: 1 Sekunde)."
         )
-        diag_layout.addWidget(self.chk_debug_logging)
+        self.chk_show_tooltip = QCheckBox("Verbindungs-Tooltip im Widget anzeigen")
+        self.chk_show_tooltip.setToolTip(
+            "Zeigt beim Überfahren von Icon, Titel oder Status-Pill detaillierte Verbindungs- und Diagnose-Infos an."
+        )
 
-        diag_btn_row = QHBoxLayout()
-        diag_btn_row.setSpacing(8)
-        self.btn_open_app_dir = QPushButton("📂 Programmordner")
-        self.btn_open_app_dir.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_open_app_dir.setToolTip(
-            f"Öffnet das aktuelle Programmverzeichnis im Dateimanager ({get_app_dir()})."
-        )
-        self.btn_open_app_dir.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_app_dir())))
-        )
-        self.btn_open_logs = QPushButton("📂 Log-Ordner")
-        self.btn_open_logs.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_open_logs.setToolTip("Öffnet das Verzeichnis mit der lokalen Log-Datei.")
-        self.btn_open_logs.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(get_log_dir())))
-        )
-        self.btn_copy_diag = QPushButton("📋 Diagnose-Bericht")
-        self.btn_copy_diag.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_copy_diag.setToolTip(
-            "Kopiert anonymisierte System-Infos und die letzten Log-Zeilen in die Zwischenablage."
-        )
-        self.btn_copy_diag.clicked.connect(self._copy_diagnostics_to_clipboard)
-        diag_btn_row.addWidget(self.btn_open_app_dir)
-        diag_btn_row.addWidget(self.btn_open_logs)
-        diag_btn_row.addWidget(self.btn_copy_diag)
-        diag_btn_row.addStretch(1)
-        diag_layout.addLayout(diag_btn_row)
-
-        gen_layout.addWidget(diag_group)
+        poll_form.addRow("Aktualisierungsintervall:", self.spin_refresh)
+        poll_form.addRow(self.chk_show_tooltip)
+        gen_layout.addWidget(poll_group)
         gen_layout.addStretch(1)
         return tab_general
 
@@ -145,21 +120,14 @@ class SettingsGeneralFritzMixin:
         self.spin_port.setToolTip(
             "UPnP-SOAP-Port der FRITZ!Box für Live-Raten und Verbindungsstatus (Standard: 49000)."
         )
-        self.spin_refresh = QSpinBox()
-        self.spin_refresh.setRange(1, 60)
-        self.spin_refresh.setSuffix(" Sek.")
-        self.spin_refresh.setToolTip("Abfrageintervall für Live-Traffic und Ping (Standard: 1 Sekunde).")
+        self.chk_local_fallback = QCheckBox("Lokalen PC-Traffic als Fallback nutzen, wenn keine FRITZ!Box erreichbar ist")
+        self.chk_local_fallback.setToolTip(
+            "Misst automatisch den lokalen Netzwerkadapter des PCs, wenn keine FRITZ!Box erreichbar ist (z. B. unterwegs oder im Hotspot)."
+        )
 
         conn_form.addRow("Fritz!Box Name/IP:", self.txt_host)
-
-        row_nums = QHBoxLayout()
-        row_nums.addWidget(QLabel("UPnP Port:"))
-        row_nums.addWidget(self.spin_port)
-        row_nums.addSpacing(16)
-        row_nums.addWidget(QLabel("Aktualisierung:"))
-        row_nums.addWidget(self.spin_refresh)
-        row_nums.addStretch(1)
-        conn_form.addRow(row_nums)
+        conn_form.addRow("UPnP Port:", self.spin_port)
+        conn_form.addRow(self.chk_local_fallback)
         fritz_layout.addWidget(conn_group)
 
         # Fritz!OS Login

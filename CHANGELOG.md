@@ -4,6 +4,22 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.6.1] - 2026-12-17
+### Changed
+- **Kontextmenü & Darstellungsmodi (`src/ui/widget_window.py`, `src/ui/widget.py`):**
+  - Bündelt die drei exklusiven Darstellungsmodi (*Standard*, *Kompakt-Modus*, *Nur-Graph-Modus*) im neuen Untermenü **„Ansichtsmodus“** und entfernt den redundanten Top-Level-Schalter *„Footer-Zähler anzeigen“* (vollständig über *„Footer-Zähler (Zeitraum) → Ausblenden“* abgedeckt).
+  - Hält *Zähler*-Ansicht und *Nur-Graph-Modus* beim Umschalten konsistent (*Nur-Graph-Modus* wechselt zurück zum Graphen; Klick auf *Zähler* beendet *Nur-Graph-Modus*).
+- **Einstellungen klarer gegliedert (`src/ui/settings/tabs_general_fritz.py`, `src/ui/settings/tabs_display_network.py`, `src/ui/settings/tab_about.py`, `src/ui/settings_dlg.py`):**
+  - Verschiebt das globale **Aktualisierungsintervall** sowie die bisher versteckte Option **„Verbindungs-Tooltip im Widget anzeigen“** (`show_connection_tooltip`) auf den Reiter **Allgemein**.
+  - Verschiebt **„Lokalen PC-Traffic als Fallback nutzen“** direkt in die Verbindungsgruppe auf den Reiter **FRITZ!Box**.
+  - Macht das **Graph-Zeitfenster (`history_seconds`, 10–600 s)** direkt unter **Anzeige → Graph-Skalierung** konfigurierbar.
+  - Bündelt **Debug-Logging**, **Programmordner**, **Konfig-Ordner**, **Log-Ordner** und **Diagnose-Bericht** an einem zentralen Ort im Reiter **Über**.
+- **Langzeitstatistik-Kopf entschlackt (`src/ui/ping_history_view.py`):**
+  - Fasst die Filter- und Overlay-Leiste kompakter zusammen (spart eine komplette Steuerzeile oberhalb der KPI-Karten) und entfernt den destruktiven **`Löschen`**-Button aus der täglichen Filterzeile (weiterhin sicher unter *Einstellungen → Netzwerk → Ping & Langzeitstatistik* erreichbar).
+
+### Fixed
+- **Einstellungen → Tab-Reset (`src/ui/settings_dlg.py`):** `_reset_single_tab(0)` (*Allgemein*) setzt nun korrekt die Felder des Reiters *Allgemein* zurück und verändert nicht mehr versehentlich die Deckkraft auf dem Reiter *Anzeige*.
+
 ## [1.6.0] - 2026-12-17
 ### Added
 - **Neugestalteter Tab „Aktuelle Diagnose“ (`src/ui/health_live_widgets.py`, `src/ui/health_dialog.py`, `src/api/models.py`):**

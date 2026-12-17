@@ -140,7 +140,16 @@ class SettingsDisplayNetworkMixin:
             "Manuelle Upload-Kapazität für Auslastungsbalken und Fix-Skalierung (bei Auto-Erkennung deaktiviert)."
         )
 
+        self.spin_history_sec = QSpinBox()
+        self.spin_history_sec.setRange(10, 600)
+        self.spin_history_sec.setSingleStep(10)
+        self.spin_history_sec.setSuffix(" Sek.")
+        self.spin_history_sec.setToolTip(
+            "Sichtbares Zeitfenster des Live-Graphen und der Peak-Berechnung (Standard: 60 Sekunden)."
+        )
+
         scale_form.addRow("Skalierungs-Modus:", self.cmb_scale_mode)
+        scale_form.addRow("Graph-Zeitfenster:", self.spin_history_sec)
         scale_form.addRow(self.chk_auto_link)
         scale_form.addRow("Max. Download (Manuell):", self.spin_max_down)
         scale_form.addRow("Max. Upload (Manuell):", self.spin_max_up)
@@ -342,10 +351,6 @@ class SettingsDisplayNetworkMixin:
         pc_group = QGroupBox("Lokales Gerät (Eigener PC-Traffic Anteil)")
         pc_layout = QVBoxLayout(pc_group)
         pc_layout.setContentsMargins(10, 10, 10, 10)
-        self.chk_local_fallback = QCheckBox("Lokalen Traffic als Fallback nutzen")
-        self.chk_local_fallback.setToolTip(
-            "Misst automatisch den lokalen Netzwerkadapter des PCs, wenn keine FRITZ!Box erreichbar ist (z. B. unterwegs)."
-        )
         self.chk_local_pc = QCheckBox("Eigenen PC-Traffic überwachen")
         self.chk_local_pc.setToolTip(
             "Ermittelt den Anteil dieses PCs am gesamten Router-Traffic (Windows iphlpapi / Linux /proc/net/dev)."
@@ -360,7 +365,6 @@ class SettingsDisplayNetworkMixin:
         )
         self.chk_local_pc.toggled.connect(self._on_local_pc_toggled)
 
-        pc_layout.addWidget(self.chk_local_fallback)
         pc_layout.addWidget(self.chk_local_pc)
         pc_sub_layout = QVBoxLayout()
         pc_sub_layout.setContentsMargins(20, 2, 0, 0)
