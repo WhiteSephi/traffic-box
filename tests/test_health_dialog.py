@@ -342,6 +342,183 @@ class TestInternetHealthDialogAndPill(unittest.TestCase):
         self.assertIn("Router/Gateway", headline)
         self.assertTrue(any("Ereignislog" in b for b in bullets))
 
+    def test_build_health_advice_remote_hotspot_latency_and_dns(self) -> None:
+        """Remote/Hotspot degraded advice mentions mobile/hotspot context instead of AdGuard/FRITZ!Box."""
+        sample_ping = TrafficSample(
+            is_local_fallback=True,
+            network_mode="remote",
+            health=InternetHealthSnapshot(
+                status=HealthStatus.DEGRADED,
+                short_tag="Hoher Ping",
+                reason="Hohe Latenz",
+            ),
+        )
+        hl_ping, bullets_ping = build_health_advice(sample_ping)
+        self.assertIn("Mobilfunk", hl_ping)
+        self.assertTrue(any("Hotspot" in b for b in bullets_ping))
+
+        sample_dns = TrafficSample(
+            is_local_fallback=True,
+            network_mode="remote",
+            health=InternetHealthSnapshot(
+                status=HealthStatus.DEGRADED,
+                short_tag="DNS langsam",
+                reason="DNS langsam (540 ms)",
+            ),
+        )
+        hl_dns, bullets_dns = build_health_advice(sample_dns)
+        self.assertIn("Unterwegs", hl_dns)
+        self.assertFalse(any("AdGuard" in b for b in bullets_dns))
+
+    def test_widget_dns_pill_relaxed_thresholds_and_valid_footer_css(self) -> None:
+        """DNS pill uses 250/500 ms thresholds in remote mode and footer QSS has no double-brace syntax error."""
+        widget = TrafficBox(self.config)
+        try:
+            self.assertNotIn("}}", widget.lbl_footer.styleSheet())
+
+            # 220 ms in local mode -> warning (⚠)
+            s_local = TrafficSample(
+                network_mode="local",
+                health=InternetHealthSnapshot(
+                    status=HealthStatus.DEGRADED,
+                    dns_ip="192.168.178.1",
+                    dns_ok=True,
+                    dns_ms=220.0,
+                ),
+            )
+            widget._update_dns_pill(s_local)
+            self.assertTrue(widget.lbl_dns_pill.text().startswith("⚠"))
+
+            # 220 ms in remote mode -> OK (✓) because warn threshold is 250 ms
+            s_remote_ok = TrafficSample(
+                network_mode="remote",
+                is_local_fallback=True,
+                health=InternetHealthSnapshot(
+                    status=HealthStatus.STABLE,
+                    dns_ip="192.0.2.1",
+                    dns_ok=True,
+                    dns_ms=220.0,
+                ),
+            )
+            widget._update_dns_pill(s_remote_ok)
+            self.assertTrue(widget.lbl_dns_pill.text().startswith("✓"))
+
+            # 320 ms in remote mode -> warning (⚠)
+            s_remote_warn = TrafficSample(
+                network_mode="remote",
+                is_local_fallback=True,
+                health=InternetHealthSnapshot(
+                    status=HealthStatus.STABLE,
+                    dns_ip="192.0.2.1",
+                    dns_ok=True,
+                    dns_ms=320.0,
+                ),
+            )
+            widget._update_dns_pill(s_remote_warn)
+            self.assertTrue(widget.lbl_dns_pill.text().startswith("⚠"))
+        finally:
+            widget._stop_background_tasks(save_state=False)
+            set_shutting_down(False)
+            widget.deleteLater()
+
+    def test_metered_detection_parser_and_mobilfunk_badges(self) -> None:
+        """nmcli metered output parses cleanly and surfaces Mobilfunk badge in dialog and widget pill."""
+        from src.api.network_context import parse_nmcli_metered_output
+
+        self.assertTrue(
+            parse_nmcli_metered_output(
+                "GENERAL.STATE:100 (connected)\nGENERAL.METERED:yes (guessed)\n\n"
+                "GENERAL.STATE:20 (unavailable)\nGENERAL.METERED:unknown\n"
+            )
+        )
+        self.assertFalse(
+            parse_nmcli_metered_output(
+                "GENERAL.STATE:100 (connected)\nGENERAL.METERED:no (guessed)\n"
+            )
+        )
+        self.assertFalse(
+            parse_nmcli_metered_output(
+                "GENERAL.STATE:30 (disconnected)\nGENERAL.METERED:yes\n"
+            )
+        )
+
+        dlg = InternetHealthDialog(self.config)
+        try:
+            sample = TrafficSample(
+                is_connected=True,
+                box_reachable=False,
+                is_local_fallback=True,
+                network_mode="remote",
+                is_metered=True,
+                health=InternetHealthSnapshot(
+                    status=HealthStatus.DEGRADED,
+                    short_tag="Hoher Ping",
+                    reason="Hohe Latenz",
+                    gateway_ip="192.0.2.1",
+                    lan_ping_ms=3.6,
+                    lan_ok=True,
+                    ipv4_ok=True,
+                    ipv4_quorum=(2, 2),
+                    ipv4_ms=120.0,
+                    ipv6_ok=True,
+                    ipv6_quorum=(2, 2),
+                    ipv6_ms=115.0,
+                    dns_ip="192.0.2.1",
+                    dns_ok=True,
+                    dns_ms=79.4,
+                    dns_warn_ms=500.0,
+                    wan_p95_ms=280.0,
+                    wan_jitter_ms=45.0,
+                    wan_loss_pct=0.0,
+                    baseline_rtt_ms=42.0,
+                    baseline_jitter_ms=25.0,
+                    baseline_ready=True,
+                    p95_warn_ms=250.0,
+                    jitter_warn_ms=75.0,
+                    last_probe_ts=1_700_000_000.0,
+                ),
+            )
+            dlg.update_from_sample(sample, down_pct=3.0, up_pct=0.0)
+            self.assertEqual(dlg.lbl_ctx_mode.text(), "Unterwegs")
+            self.assertFalse(dlg.lbl_ctx_mode.isHidden())
+            self.assertFalse(dlg.lbl_ctx_mobile.isHidden())
+            self.assertEqual(dlg.pipeline_bar.stage_states, ("ok", "ok", "ok", "warn"))
+            self.assertIn("250 ms", dlg.lbl_ping_row.text())
+            self.assertIn("500 ms", dlg.lbl_stage_dns.text())
+
+            # Pipeline animation stops when hidden (0% idle CPU)
+            dlg.show()
+            _app.processEvents()
+            self.assertTrue(dlg.pipeline_bar._timer.isActive())
+            dlg.hide()
+            _app.processEvents()
+            self.assertFalse(dlg.pipeline_bar._timer.isActive())
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+
+        widget = TrafficBox(self.config)
+        try:
+            s_mob = TrafficSample(
+                is_connected=True,
+                box_reachable=False,
+                is_local_fallback=True,
+                network_mode="remote",
+                is_metered=True,
+                health=InternetHealthSnapshot(status=HealthStatus.STABLE),
+            )
+            widget.resize(440, 260)
+            widget._update_wan_status_pill(s_mob)
+            self.assertEqual(widget.lbl_wan_pill.text(), "✓ Unterwegs • Mobilfunk")
+
+            widget.resize(300, 260)
+            widget._update_wan_status_pill(s_mob)
+            self.assertEqual(widget.lbl_wan_pill.text(), "✓ Mobilfunk")
+        finally:
+            widget._stop_background_tasks(save_state=False)
+            set_shutting_down(False)
+            widget.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,22 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.6.0] - 2026-12-17
+### Added
+- **Neugestalteter Tab „Aktuelle Diagnose“ (`src/ui/health_live_widgets.py`, `src/ui/health_dialog.py`, `src/api/models.py`):**
+  - Neue horizontale **4-Stufen-Verbindungskette** (`PC → 1. Gateway → 2. Internet → 3. DNS → 4. Qualität`) mit farbigem Stufenstatus, sichtbarer Unterbrechungsmarkierung bei Störungen und einem dezenten, animierten **Prüfpuls** (pausiert automatisch bei geschlossenem Dialog/anderem Tab mit 0 % CPU-Last; beschleunigt einmalig bei *„Jetzt prüfen“*).
+  - **2×2-Kartenraster** mit verständlichen deutschen Beschriftungen, farbigen Akzent-Leisten, Status-Pills, Tooltips und eingebetteten **Schwellenwert-Balken (`MetricThresholdBar`)**, die aktuelle DNS-, Ping-(p85)- und Jitter-Werte direkt gegen den gelernten Normalwert (weißer Strich) und die Warnschwelle (gelber Strich) visualisieren.
+  - **Netzwerk-Kontext- & `Mobilfunk`-Flag (`src/api/network_context.py`, `src/api/worker.py`, `src/ui/widget.py`, `src/ui/health_dialog.py`):** Erkennt getaktete Verbindungen / Handy-Hotspots rein lokal über das Betriebssystem (Linux: `/sys/class/net` + `nmcli GENERAL.METERED`, Windows: WinRT `ConnectionCost`, gecacht alle 30 s) und zeigt **`Mobilfunk`** als zusätzliches Flag neben `Unterwegs` im Diagnose-Banner, in der Widget-Status-Pill (`✓ Unterwegs • Mobilfunk` / `✓ Mobilfunk`) und im Tooltip an.
+- **Kontextabhängige Schwellenwerte für Unterwegs/Hotspot & VPN (`src/api/internet_health.py`, `src/api/worker.py`, `src/ui/widget.py`, `src/ui/health_dialog.py`):**
+  - Verwendet im Modus `Unterwegs` (`remote`) und `VPN` gelockerte Warnschwellen, um typische Mobilfunk-/Hotspot-Spitzen ohne ständiges Status-Flapping abzufangen:
+    - **Uncached-DNS (`DEGRADED`):** Warnung erst ab **500 ms** (Heimnetz unverändert 200 ms); DNS-Pill im Widget gelb ab **250 ms**, orange ab **500 ms** (Heimnetz: 100 ms / 200 ms).
+    - **Ping & Jitter:** Angehobener Mindest-Korridor unterwegs/VPN (`p85 ≥ 250 ms` bzw. `3× Baseline`, `Jitter ≥ 60 ms` bzw. `3× Baseline`), während Paketverlust, Offline und echte DNS-Fehler unverändert streng gemeldet werden.
+  - Setzt `BaselineTracker` und WAN-Fenster bei einem Wechsel des Netzwerkmodus (`local` ↔ `remote` ↔ `vpn`) automatisch zurück, damit keine alte Heimnetz-Baseline am Hotspot hängen bleibt.
+  - Kontextgerechte Handlungstipps im Diagnose-Dialog für Mobilfunk-/Hotspot- und VPN-Verbindungen statt Heimnetz-/AdGuard-Hinweisen.
+
+### Fixed
+- **Footer-Pill & Scroll-Hintergrund Stylesheets (`src/ui/widget.py`, `src/ui/health_dialog.py`):** Doppelte schließende Klammer (`}}`) im `QLabel`-Stylesheet der Footer-Pill behoben (keine `Could not parse stylesheet of object QLabel(...)`-Warnungen mehr im Log), Kompaktmodus-Höhenberechnung (`_get_compact_height`) angepasst und dunklen ScrollArea-Hintergrund (`#1A2029`) konsistent abgesichert.
+
 ## [1.5.4] - 2026-12-15
 ### Fixed
 - **Internet-Diagnose & DNS-Ausfall-Erkennung (`src/api/internet_health.py`, `src/ui/widget.py`, `src/ui/health_dialog.py`):**

@@ -190,16 +190,20 @@ class BaselineTracker:
         self.baseline_rtt_ms = round(self.baseline_rtt_ms * (1.0 - alpha) + median_ms * alpha, 2)
         self.baseline_jitter_ms = round(self.baseline_jitter_ms * (1.0 - alpha) + clean_jitter * alpha, 2)
 
-    def p95_warn_threshold(self) -> float | None:
+    def p95_warn_threshold(self, network_mode: str = "local") -> float | None:
         """Return latency warning threshold with an absolute floor to avoid tiny-ping false positives."""
         if not self.is_ready or self.baseline_rtt_ms is None:
             return None
+        if network_mode in ("remote", "vpn"):
+            return max(self.baseline_rtt_ms * 3.0, self.baseline_rtt_ms + 80.0, 250.0)
         return max(self.baseline_rtt_ms * 2.5, self.baseline_rtt_ms + 25.0, 50.0)
 
-    def jitter_warn_threshold(self) -> float | None:
-        """Return jitter warning threshold with a 15 ms absolute floor."""
+    def jitter_warn_threshold(self, network_mode: str = "local") -> float | None:
+        """Return jitter warning threshold with a mode-aware absolute floor."""
         if not self.is_ready or self.baseline_jitter_ms is None:
             return None
+        if network_mode in ("remote", "vpn"):
+            return max(self.baseline_jitter_ms * 3.0, 60.0)
         return max(self.baseline_jitter_ms * 2.5, 15.0)
 
     def reset(self) -> None:
@@ -249,9 +253,15 @@ class HealthEvaluator:
 
     CONFIRM_THRESHOLD: int = 2
     DNS_WARN_MS: float = 200.0
+    DNS_WARN_MS_REMOTE: float = 500.0
     LAN_LOSS_ERR_PCT: float = 10.0
     WAN_LOSS_OFFLINE_PCT: float = 20.0
     WAN_LOSS_DEGRADED_MIN_DROPS: int = 2
+
+    @classmethod
+    def dns_warn_threshold(cls, network_mode: str = "local") -> float:
+        """Return uncached DNS warning threshold in ms based on network context."""
+        return cls.DNS_WARN_MS_REMOTE if network_mode in ("remote", "vpn") else cls.DNS_WARN_MS
 
     def __init__(self) -> None:
         self._committed: HealthStatus = HealthStatus.UNKNOWN
@@ -315,6 +325,7 @@ class HealthEvaluator:
         is_line_saturated: bool,
         last_probe_ts: float,
         router_error: str = "",
+        network_mode: str = "local",
         advance_hysteresis: bool = True,
     ) -> InternetHealthSnapshot:
         """Classify current network measurements into a HealthStatus with hysteresis."""
@@ -355,6 +366,7 @@ class HealthEvaluator:
             jitter_thresh=jitter_thresh,
             is_line_saturated=is_line_saturated,
             router_error=router_error,
+            network_mode=network_mode,
         )
 
         if candidate != HealthStatus.UNKNOWN:
@@ -416,6 +428,9 @@ class HealthEvaluator:
             baseline_rtt_ms=baseline_rtt_ms,
             baseline_jitter_ms=baseline_jitter_ms,
             baseline_ready=baseline_ready,
+            p95_warn_ms=p95_thresh,
+            jitter_warn_ms=jitter_thresh,
+            dns_warn_ms=self.dns_warn_threshold(network_mode),
             is_line_saturated=is_line_saturated,
             in_burst_mode=in_burst,
             probe_count=probe_count,
@@ -457,6 +472,7 @@ class HealthEvaluator:
         jitter_thresh: float | None,
         is_line_saturated: bool,
         router_error: str = "",
+        network_mode: str = "local",
     ) -> tuple[HealthStatus, str, str, bool]:
         """Determine candidate status without hysteresis. Returns (status, tag, reason, immediate)."""
         # Authoritative FRITZ!Box link down states apply immediately
@@ -584,7 +600,8 @@ class HealthEvaluator:
             tags.append(f"Verlust {wan_loss_pct:.0f}%")
             reasons.append(f"Paketverlust {wan_loss_pct:.0f} %")
 
-        if dns_enabled and dns_ok is True and dns_ms is not None and dns_ms > self.DNS_WARN_MS:
+        dns_warn_ms = self.dns_warn_threshold(network_mode)
+        if dns_enabled and dns_ok is True and dns_ms is not None and dns_ms > dns_warn_ms:
             tags.append("DNS langsam")
             reasons.append(f"DNS langsam ({dns_ms:.0f} ms)")
 
@@ -695,6 +712,7 @@ class InternetHealthMonitor:
         self._router_host: str = ""
         self._router_error: str = ""
         self._line_utilization: float = 0.0
+        self._network_mode: str = "unknown"
 
         # Latest raw probe results from background cycle
         self._gateway_ip: str = ""
@@ -751,12 +769,31 @@ class InternetHealthMonitor:
         router_error: str = "",
         line_utilization: float = 0.0,
         ping_enabled: bool = True,
+        network_mode: str = "",
     ) -> InternetHealthSnapshot:
         """Record a 1s measurement tick and trigger an async background probe if due."""
         now = time.monotonic()
         should_spawn = False
 
         with self._lock:
+            effective_mode = (network_mode or "").strip().lower()
+            if effective_mode not in ("local", "remote", "vpn", "unknown"):
+                effective_mode = "remote" if is_local_fallback else "local"
+
+            if (
+                self._network_mode in ("local", "remote", "vpn")
+                and effective_mode in ("local", "remote", "vpn")
+                and effective_mode != self._network_mode
+            ):
+                logger.info(
+                    "Network mode changed (%s -> %s): resetting latency baseline",
+                    self._network_mode,
+                    effective_mode,
+                )
+                self._baseline.reset()
+                self._wan_window.clear()
+            self._network_mode = effective_mode
+
             box_just_dropped = self._box_reachable and not box_reachable
             self._box_reachable = box_reachable
             self._physical_link_up = physical_link_up
@@ -1142,10 +1179,11 @@ class InternetHealthMonitor:
             baseline_rtt_ms=self._baseline.baseline_rtt_ms,
             baseline_jitter_ms=self._baseline.baseline_jitter_ms,
             baseline_ready=self._baseline.is_ready,
-            p95_thresh=self._baseline.p95_warn_threshold(),
-            jitter_thresh=self._baseline.jitter_warn_threshold(),
+            p95_thresh=self._baseline.p95_warn_threshold(self._network_mode),
+            jitter_thresh=self._baseline.jitter_warn_threshold(self._network_mode),
             is_line_saturated=(self._line_utilization >= self.LINE_SATURATION_THRESHOLD),
             last_probe_ts=self._last_probe_wall,
             router_error=self._router_error,
+            network_mode=self._network_mode,
             advance_hysteresis=advance_hysteresis,
         )

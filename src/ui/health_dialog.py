@@ -11,8 +11,8 @@ from PySide6.QtGui import QCloseEvent, QHideEvent, QMouseEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QFormLayout,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -24,10 +24,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.api.internet_health import _format_dns_error
+from src.api.internet_health import HealthEvaluator, _format_dns_error
 from src.api.models import HealthStatus, TrafficSample
 from src.api.ping_history import PingHistoryStore
 from src.config import AppConfig
+from src.ui.health_live_widgets import (
+    ConnectionPipelineBar,
+    MetricThresholdBar,
+    StageStatusCard,
+    style_badge_label,
+)
 from src.ui.ping_history_view import PingHistoryTab
 from src.ui.tray import create_router_icon
 
@@ -98,6 +104,8 @@ def build_health_advice(sample: TrafficSample) -> tuple[str, list[str]]:
     if st == HealthStatus.DEGRADED:
         reason_l = h.reason.lower()
         tag_l = h.short_tag.lower()
+        is_remote = sample.network_mode == "remote" or sample.is_foreign_box
+        is_vpn = sample.network_mode == "vpn"
 
         if h.is_line_saturated and ("latenz" in reason_l or "jitter" in reason_l or tag_l in ("hoher ping", "hoher jitter")):
             return (
@@ -111,6 +119,24 @@ def build_health_advice(sample: TrafficSample) -> tuple[str, list[str]]:
             )
 
         if "latenz" in reason_l or "jitter" in reason_l or tag_l in ("hoher ping", "hoher jitter"):
+            if is_remote:
+                return (
+                    "Erhöhte Latenz oder Jitter im Mobilfunk-/Unterwegs-Netz",
+                    [
+                        "Über Handy-Hotspot, Mobilfunk oder fremdes WLAN sind deutliche Ping-Spitzen und höherer Jitter (z. B. durch Funkzellen-Scheduling oder Energiespar-Wakeups) technisch typisch.",
+                        "Tipp 1: Empfangsqualität am Hotspot/Handy prüfen und bei Bedarf näher ans Fenster legen oder 5-GHz-Hotspot bzw. USB-Tethering nutzen.",
+                        "Tipp 2: TrafficBox verwendet im Modus „Unterwegs“ bereits gelockerte Schwellenwerte — erst anhaltende Spitzen > 250 ms oder Paketverlust werden gemeldet.",
+                    ],
+                )
+            if is_vpn:
+                return (
+                    "Erhöhte Latenz oder Jitter über VPN-Tunnel",
+                    [
+                        "Aktiver VPN-Verkehr verursacht durch Verschlüsselung und Umwege über das VPN-Gateway höhere Antwortzeiten.",
+                        "Tipp 1: Auslastung und Standort des VPN-Endpunkts bzw. der Heim-FRITZ!Box prüfen.",
+                        "Tipp 2: Bei Bedarf kurz ohne VPN gegentesten, um lokale Netzprobleme auszuschließen.",
+                    ],
+                )
             lan_hint = (
                 f" (aktuell {h.lan_ping_ms:.1f} ms)".replace(".", ",")
                 if h.lan_ping_ms is not None
@@ -145,6 +171,22 @@ def build_health_advice(sample: TrafficSample) -> tuple[str, list[str]]:
             )
 
         if "dns" in reason_l or tag_l == "dns langsam":
+            if is_remote:
+                return (
+                    "Langsame DNS-Namensauflösung im Unterwegs-/Hotspot-Netz",
+                    [
+                        "Über Handy-Hotspots oder fremde WLANs antworten Mobilfunk-/Hotspot-DNS-Server bei ungecachten Abfragen häufig träger (über 500 ms).",
+                        "Tipp 1: Mobilfunk-Empfang prüfen oder bei dauerhaft träger Namensauflösung einen schnellen verschlüsselten DNS (DoT/DoH) im System/Browser nutzen.",
+                    ],
+                )
+            if is_vpn:
+                return (
+                    "Langsame DNS-Namensauflösung über VPN",
+                    [
+                        "DNS-Anfragen laufen durch den VPN-Tunnel und dauern dadurch länger als im lokalen Heimnetz.",
+                        "Tipp 1: Prüfen, ob der im VPN konfigurierte DNS-Server (z. B. Heim-Router oder AdGuard) schnell erreichbar ist.",
+                    ],
+                )
             return (
                 "Langsame DNS-Namensauflösung",
                 [
@@ -315,6 +357,7 @@ class InternetHealthDialog(QDialog):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._geometry_saved_on_close = False
+        self.pipeline_bar.set_active(self.tabs.currentIndex() == self.TAB_LIVE)
         if self._pending_restore_pos is not None:
             pos = self._pending_restore_pos
             self._pending_restore_pos = None
@@ -333,6 +376,7 @@ class InternetHealthDialog(QDialog):
             self.config.health_height = self.height()
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self.pipeline_bar.set_active(False)
         self.history_tab.set_active(False)
         self._save_geometry_to_config()
         self._geometry_saved_on_close = True
@@ -340,12 +384,14 @@ class InternetHealthDialog(QDialog):
         super().closeEvent(event)
 
     def hideEvent(self, event: QHideEvent) -> None:
+        self.pipeline_bar.set_active(False)
         self.history_tab.set_active(False)
         if not self._geometry_saved_on_close:
             self._save_geometry_to_config()
         super().hideEvent(event)
 
     def _on_tab_changed(self, idx: int) -> None:
+        self.pipeline_bar.set_active(idx == self.TAB_LIVE and self.isVisible())
         self.history_tab.set_active(idx == self.TAB_HISTORY)
 
     def accept(self) -> None:
@@ -417,8 +463,8 @@ class InternetHealthDialog(QDialog):
             QPushButton:disabled {
                 color: #64748B;
             }
-            QScrollArea {
-                background: transparent;
+            QScrollArea, QWidget#TabScrollContent {
+                background-color: #1A2029;
                 border: none;
             }
             """
@@ -426,6 +472,8 @@ class InternetHealthDialog(QDialog):
 
     @staticmethod
     def _wrap_in_scroll(widget: QWidget) -> QScrollArea:
+        if not widget.objectName():
+            widget.setObjectName("TabScrollContent")
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -444,10 +492,10 @@ class InternetHealthDialog(QDialog):
         # --- TAB 1: Aktuelle Diagnose ---
         tab_live = QWidget()
         live_layout = QVBoxLayout(tab_live)
-        live_layout.setContentsMargins(10, 10, 10, 10)
-        live_layout.setSpacing(8)
+        live_layout.setContentsMargins(10, 8, 10, 8)
+        live_layout.setSpacing(7)
 
-        # Status Banner
+        # 1. Status Banner with Context Badges (Heimnetz / Unterwegs / VPN + Mobilfunk)
         self.banner_frame = QFrame()
         self.banner_frame.setObjectName("HealthBanner")
         banner_layout = QVBoxLayout(self.banner_frame)
@@ -455,71 +503,127 @@ class InternetHealthDialog(QDialog):
         banner_layout.setSpacing(4)
 
         top_banner_row = QHBoxLayout()
+        top_banner_row.setSpacing(6)
         self.lbl_status_title = QLabel("Prüfe…")
         self.lbl_status_title.setStyleSheet("font-size: 11.5pt; font-weight: bold;")
+
+        self.lbl_ctx_mode = QLabel("Heimnetz")
+        style_badge_label(self.lbl_ctx_mode, "neutral", font_pt=7.6)
+        self.lbl_ctx_mode.setVisible(False)
+
+        self.lbl_ctx_mobile = QLabel("Mobilfunk")
+        style_badge_label(self.lbl_ctx_mobile, "mobile", font_pt=7.6)
+        self.lbl_ctx_mobile.setToolTip(
+            "Betriebssystem meldet eine getaktete Verbindung / Handy-Hotspot.\n"
+            "Für Unterwegs/Mobilfunk gelten entspannte Latenz- und DNS-Schwellenwerte."
+        )
+        self.lbl_ctx_mobile.setVisible(False)
+
         self.lbl_probe_meta = QLabel("Ausstehend")
         self.lbl_probe_meta.setStyleSheet("color: #94A3B8; font-size: 8pt;")
         self.lbl_probe_meta.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
         top_banner_row.addWidget(self.lbl_status_title, 1)
+        top_banner_row.addWidget(self.lbl_ctx_mode, 0)
+        top_banner_row.addWidget(self.lbl_ctx_mobile, 0)
         top_banner_row.addWidget(self.lbl_probe_meta, 0)
 
         self.lbl_status_reason = QLabel("Erste Verbindungsprüfung läuft…")
         self.lbl_status_reason.setWordWrap(True)
-        self.lbl_status_reason.setStyleSheet("color: #CBD5E1; font-size: 9pt;")
+        self.lbl_status_reason.setStyleSheet("color: #CBD5E1; font-size: 8.8pt;")
 
         banner_layout.addLayout(top_banner_row)
         banner_layout.addWidget(self.lbl_status_reason)
         live_layout.addWidget(self.banner_frame)
 
-        # Stages Overview
-        stages_group = QGroupBox("Messstufen (Live)")
-        stages_form = QFormLayout(stages_group)
-        stages_form.setContentsMargins(10, 10, 10, 10)
-        stages_form.setVerticalSpacing(6)
-        stages_form.setHorizontalSpacing(12)
-        stages_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        stages_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        stages_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        # 2. Visual Connection Pipeline Bar (PC -> Gateway -> Internet -> DNS -> Qualität)
+        self.pipeline_bar = ConnectionPipelineBar(self)
+        live_layout.addWidget(self.pipeline_bar)
 
-        self.lbl_stage_lan = QLabel("-")
-        self.lbl_stage_https = QLabel("-")
-        self.lbl_stage_dns = QLabel("-")
-        self.lbl_stage_quality = QLabel("-")
-        for lbl in (
-            self.lbl_stage_lan,
-            self.lbl_stage_https,
-            self.lbl_stage_dns,
-            self.lbl_stage_quality,
-        ):
-            lbl.setWordWrap(True)
-            lbl.setTextFormat(Qt.TextFormat.PlainText)
-            lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        # 3. Four Structured Stage Cards (2x2 Grid)
+        cards_grid = QGridLayout()
+        cards_grid.setSpacing(8)
 
-        stages_form.addRow("1. Heimnetz / Router:", self.lbl_stage_lan)
-        stages_form.addRow("2. Internet (HTTPS 204):", self.lbl_stage_https)
-        stages_form.addRow("3. DNS (Uncached):", self.lbl_stage_dns)
-        stages_form.addRow("4. Qualität (Live 15s):", self.lbl_stage_quality)
-        live_layout.addWidget(stages_group)
+        self.card_lan = StageStatusCard(
+            "1. Lokales Netz & Gateway",
+            tooltip="Prüft die lokale Verbindung von diesem Gerät bis zum Router bzw. Hotspot-Gateway.",
+        )
+        self.card_https = StageStatusCard(
+            "2. Internet-Erreichbarkeit",
+            tooltip="Testet unabhängige Prüfserver (Cloudflare & Google) über IPv4 und IPv6 direkt per HTTPS.",
+        )
+        self.card_dns = StageStatusCard(
+            "3. Namensauflösung (DNS)",
+            tooltip="Sendet eine direkte DNS-Abfrage ohne Zwischenspeicher (Cache), um echte DNS-Störungen zu erkennen.",
+        )
+        self.bar_dns = MetricThresholdBar(height=9)
+        self.bar_dns.setToolTip("Balken: aktuelle DNS-Antwortzeit • Gelbe Markierung: Warnschwelle")
+        self.card_dns.body_layout.addWidget(self.bar_dns)
 
-        # Advice & Tips
-        advice_group = QGroupBox("Einschätzung && Handlungstipps")
-        advice_layout = QVBoxLayout(advice_group)
-        advice_layout.setContentsMargins(10, 10, 10, 10)
-        advice_layout.setSpacing(6)
+        self.card_quality = StageStatusCard(
+            "4. Leitungsqualität (letzte 15 s)",
+            tooltip="Vergleicht aktuelle Ping-Spitzen (p85) und Schwankung (Jitter) mit dem gelernten Ruhe-Normalwert.",
+        )
+        self.card_quality.lbl_main.setVisible(False)
 
+        self.lbl_ping_row = QLabel("Ping-Spitze (p85): -")
+        self.lbl_ping_row.setStyleSheet("QLabel { color: #E2E8F0; font-size: 8.2pt; border: none; }")
+        self.bar_ping = MetricThresholdBar(height=9)
+        self.bar_ping.setToolTip("Weißer Strich: gelernter Normalwert • Gelber Strich: Warnschwelle")
+
+        self.lbl_jitter_row = QLabel("Schwankung (Jitter): -")
+        self.lbl_jitter_row.setStyleSheet("QLabel { color: #E2E8F0; font-size: 8.2pt; border: none; }")
+        self.bar_jitter = MetricThresholdBar(height=9)
+        self.bar_jitter.setToolTip("Weißer Strich: gelernter Normalwert • Gelber Strich: Warnschwelle")
+
+        self.card_quality.body_layout.addWidget(self.lbl_ping_row)
+        self.card_quality.body_layout.addWidget(self.bar_ping)
+        self.card_quality.body_layout.addWidget(self.lbl_jitter_row)
+        self.card_quality.body_layout.addWidget(self.bar_jitter)
+
+        # Keep legacy attribute aliases pointing to the detail labels inside each card
+        self.lbl_stage_lan = self.card_lan.lbl_detail
+        self.lbl_stage_https = self.card_https.lbl_detail
+        self.lbl_stage_dns = self.card_dns.lbl_detail
+        self.lbl_stage_quality = self.card_quality.lbl_detail
+
+        cards_grid.addWidget(self.card_lan, 0, 0)
+        cards_grid.addWidget(self.card_https, 0, 1)
+        cards_grid.addWidget(self.card_dns, 1, 0)
+        cards_grid.addWidget(self.card_quality, 1, 1)
+        cards_grid.setColumnStretch(0, 1)
+        cards_grid.setColumnStretch(1, 1)
+        live_layout.addLayout(cards_grid)
+
+        # 4. Advice & Tips Card
+        self.advice_frame = QFrame()
+        self.advice_frame.setObjectName("AdviceCard")
+        self.advice_frame.setStyleSheet(
+            "QFrame#AdviceCard { background-color: #1C232E; border: 1px solid #2D3748; "
+            "border-left: 3px solid #94A3B8; border-radius: 6px; }"
+        )
+        advice_layout = QVBoxLayout(self.advice_frame)
+        advice_layout.setContentsMargins(12, 9, 12, 9)
+        advice_layout.setSpacing(4)
+
+        lbl_advice_kicker = QLabel("EINSCHÄTZUNG & HANDLUNGSTIPPS")
+        lbl_advice_kicker.setStyleSheet(
+            "QLabel { color: #94A3B8; font-size: 7.4pt; font-weight: bold; border: none; }"
+        )
         self.lbl_advice_headline = QLabel("")
         self.lbl_advice_headline.setWordWrap(True)
         self.lbl_advice_headline.setTextFormat(Qt.TextFormat.PlainText)
-        self.lbl_advice_headline.setStyleSheet("font-weight: bold; font-size: 9.5pt; color: #F8FAFC;")
+        self.lbl_advice_headline.setStyleSheet("font-weight: bold; font-size: 9.5pt; color: #F8FAFC; border: none;")
 
         self.lbl_advice_body = QLabel("")
         self.lbl_advice_body.setWordWrap(True)
         self.lbl_advice_body.setTextFormat(Qt.TextFormat.RichText)
-        self.lbl_advice_body.setStyleSheet("color: #CBD5E1; font-size: 8.8pt;")
+        self.lbl_advice_body.setStyleSheet("color: #CBD5E1; font-size: 8.6pt; border: none;")
 
+        advice_layout.addWidget(lbl_advice_kicker)
         advice_layout.addWidget(self.lbl_advice_headline)
         advice_layout.addWidget(self.lbl_advice_body)
-        live_layout.addWidget(advice_group)
+        live_layout.addWidget(self.advice_frame)
         live_layout.addStretch(1)
 
         self.tabs.addTab(self._wrap_in_scroll(tab_live), "Aktuelle Diagnose")
@@ -571,16 +675,16 @@ class InternetHealthDialog(QDialog):
             (
                 "#00E676",
                 "🟢 Stabil",
-                "Heimnetz ok, HTTPS-204-Quorum ok (IPv4 + ggf. IPv6), Uncached-DNS ≤ 200 ms, Latenz/Jitter im gelernten Korridor, kein aktueller Verlust.",
+                "Heimnetz ok, HTTPS-204-Quorum ok (IPv4 + ggf. IPv6), Uncached-DNS ≤ 200 ms (unterwegs/VPN: ≤ 500 ms), Latenz/Jitter im gelernten Korridor, kein aktueller Verlust.",
                 "Internet funktioniert normal.",
                 "Alles in Ordnung.",
             ),
             (
                 "#FFAB00",
                 "🟡 Eingeschränkt",
-                "Internet erreichbar, aber Verlust (≥ 2 Drops), p85-Latenz/Jitter > 2,5× Ruhe-Basis, DNS > 200 ms oder Dual-Stack-Teilausfall (nur IPv4 / nur IPv6).",
+                "Internet erreichbar, aber Verlust (≥ 2 Drops), p85-Latenz/Jitter über dem Ruhe-Korridor, DNS > 200 ms (unterwegs/VPN: > 500 ms) oder Dual-Stack-Teilausfall.",
                 "Leitung nutzbar, aber gebremst oder einseitig gestört.",
-                "Oft Bufferbloat bei Downloads, WLAN-Schwankung oder hängendes DS-Lite-/IPv6-Gateway.",
+                "Oft Bufferbloat bei Downloads, WLAN-/Mobilfunk-Schwankung oder hängendes DS-Lite-/IPv6-Gateway.",
             ),
             (
                 "#FF7043",
@@ -650,6 +754,7 @@ class InternetHealthDialog(QDialog):
     def _handle_recheck_clicked(self) -> None:
         self.btn_recheck.setEnabled(False)
         self.btn_recheck.setText("⏳ Prüfe…")
+        self.pipeline_bar.trigger_recheck_pulse()
         if self._on_recheck is not None:
             self._on_recheck()
         self._recheck_timer.start(1500)
@@ -663,7 +768,7 @@ class InternetHealthDialog(QDialog):
             self._on_open_settings()
 
     def update_from_sample(self, sample: TrafficSample, down_pct: float = 0.0, up_pct: float = 0.0) -> None:
-        """Refresh live banner, measurement stages, and contextual tips from a TrafficSample."""
+        """Refresh live banner, pipeline, 4 stage cards, threshold bars, and tips from a TrafficSample."""
         h = sample.health
         st = h.status
         status_name, status_col = _STATUS_META.get(st, ("Unbekannt", "#94A3B8"))
@@ -676,8 +781,30 @@ class InternetHealthDialog(QDialog):
             f"QFrame#HealthBanner {{ background-color: #1E2530; border: 1px solid #2D3748; "
             f"border-left: 4px solid {status_col}; border-radius: 6px; }}"
         )
+        self.advice_frame.setStyleSheet(
+            f"QFrame#AdviceCard {{ background-color: #1C232E; border: 1px solid #2D3748; "
+            f"border-left: 3px solid {status_col}; border-radius: 6px; }}"
+        )
         self.lbl_status_title.setText(status_name)
         self.lbl_status_title.setStyleSheet(f"color: {status_col}; font-size: 11.5pt; font-weight: bold;")
+
+        # Context Pills (Heimnetz / Unterwegs / VPN + optional Mobilfunk)
+        nm = sample.network_mode
+        if nm == "vpn":
+            self.lbl_ctx_mode.setText("VPN")
+            style_badge_label(self.lbl_ctx_mode, "info", font_pt=7.6)
+            self.lbl_ctx_mode.setVisible(True)
+        elif nm == "remote" or sample.is_foreign_box:
+            self.lbl_ctx_mode.setText("Unterwegs")
+            style_badge_label(self.lbl_ctx_mode, "info", font_pt=7.6)
+            self.lbl_ctx_mode.setVisible(True)
+        elif nm == "local":
+            self.lbl_ctx_mode.setText("Heimnetz")
+            style_badge_label(self.lbl_ctx_mode, "ok", font_pt=7.6)
+            self.lbl_ctx_mode.setVisible(True)
+        else:
+            self.lbl_ctx_mode.setVisible(False)
+        self.lbl_ctx_mobile.setVisible(bool(sample.is_metered))
 
         if h.last_probe_ts > 0:
             ts_str = datetime.fromtimestamp(h.last_probe_ts).strftime("%H:%M:%S")
@@ -691,10 +818,10 @@ class InternetHealthDialog(QDialog):
         else:
             self.lbl_status_reason.setText(h.reason or "Erste Verbindungsprüfung läuft…")
 
-        # 1. LAN / Router
+        # --- Stage 1: LAN / Gateway ---
         gw_txt = h.gateway_ip or "-"
         lan_rtt = f"{h.lan_ping_ms:.1f} ms".replace(".", ",") if h.lan_ping_ms is not None else "n/a"
-        is_vpn = sample.network_mode == "vpn"
+        is_vpn = nm == "vpn"
         if sample.is_local_fallback:
             router_state = "Lokal-Fallback (VPN)" if is_vpn else "Lokal-Fallback (ohne Box)"
         elif not sample.box_reachable:
@@ -705,11 +832,24 @@ class InternetHealthDialog(QDialog):
             router_state = "Sync OK, WAN getrennt"
         else:
             router_state = "UPnP & Sync OK (via VPN)" if is_vpn else "UPnP & Sync OK"
-        lan_loss = f" • Verlust: {h.lan_loss_pct:.0f} %" if h.lan_loss_pct > 0 else ""
+        lan_loss = f" • Verlust: {h.lan_loss_pct:.0f} %" if h.lan_loss_pct > 0 else " • 0 % Verlust"
         gw_prefix = "FRITZ!Box (VPN)" if (is_vpn and sample.box_reachable and not sample.is_local_fallback) else "Gateway"
-        self.lbl_stage_lan.setText(f"{gw_prefix} {gw_txt} • Ping: {lan_rtt}{lan_loss} • {router_state}")
 
-        # 2. Dual-Stack HTTPS 204
+        if st == HealthStatus.UNKNOWN:
+            lan_state, lan_badge = "neutral", "Prüfe…"
+        elif st == HealthStatus.LAN_ERROR or not h.lan_ok:
+            lan_state, lan_badge = "lan_err", "Problem"
+        elif h.lan_loss_pct > 0.0:
+            lan_state, lan_badge = "warn", f"Verlust {h.lan_loss_pct:.0f} %"
+        else:
+            lan_state, lan_badge = "ok", "OK"
+
+        self.card_lan.set_state(lan_state, lan_badge)
+        self.card_lan.lbl_main.setText(lan_rtt if h.lan_ping_ms is not None else ("OK" if lan_state == "ok" else "Offline"))
+        self.lbl_stage_lan.setText(f"{gw_prefix}: {gw_txt}{lan_loss}")
+        self.card_lan.lbl_hint.setText(router_state)
+
+        # --- Stage 2: Internet (IPv4 & IPv6) ---
         v4_ok, v4_tot = h.ipv4_quorum
         if v4_tot > 0:
             v4_rtt = f" ({h.ipv4_ms:.0f} ms)" if (h.ipv4_ok and h.ipv4_ms is not None) else ""
@@ -722,45 +862,147 @@ class InternetHealthDialog(QDialog):
             v6_rtt = f" ({h.ipv6_ms:.0f} ms)" if (h.ipv6_ok and h.ipv6_ms is not None) else ""
             v6_txt = f"IPv6 {v6_ok}/{v6_tot}{v6_rtt}" if h.ipv6_ok else f"IPv6 Fehler (0/{v6_tot})"
         elif self.config.health_ip_mode == "ipv4_only":
-            v6_txt = "IPv6 deaktiviert (nur IPv4)"
+            v6_txt = "IPv6 deaktiviert"
         else:
-            v6_txt = "IPv6 nicht aktiv (nur IPv4)"
-        portal_txt = " • Captive Portal erkannt!" if h.captive_portal_detected else ""
-        self.lbl_stage_https.setText(f"{v4_txt}  •  {v6_txt}{portal_txt}")
+            v6_txt = "IPv6 nicht aktiv"
 
-        # 3. Uncached DNS
+        portal_txt = " • Captive Portal erkannt!" if h.captive_portal_detected else ""
+        if st == HealthStatus.UNKNOWN:
+            inet_state, inet_badge, inet_main = "neutral", "Prüfe…", "Prüfe…"
+        elif st in (HealthStatus.OFFLINE, HealthStatus.ZOMBIE_WAN):
+            inet_state = "error"
+            inet_badge = "Captive Portal" if h.captive_portal_detected else "Offline"
+            inet_main = "Nicht erreichbar"
+        elif h.ipv4_ok is False and h.ipv6_ok is True:
+            inet_state, inet_badge, inet_main = "warn", "Nur IPv6", "IPv4 ✕  •  IPv6 ✓"
+        elif h.ipv4_ok is True and h.ipv6_ok is False and v6_tot > 0:
+            inet_state, inet_badge, inet_main = "warn", "Nur IPv4", "IPv4 ✓  •  IPv6 ✕"
+        elif h.ipv4_ok is True and h.ipv6_ok is True:
+            inet_state, inet_badge, inet_main = "ok", "IPv4 & IPv6 OK", "IPv4 ✓  •  IPv6 ✓"
+        elif h.ipv4_ok is True:
+            inet_state, inet_badge, inet_main = "ok", "IPv4 OK", "IPv4 ✓"
+        else:
+            inet_state, inet_badge, inet_main = "neutral", "Ausstehend", "-"
+
+        self.card_https.set_state(inet_state, inet_badge)
+        self.card_https.lbl_main.setText(inet_main)
+        self.lbl_stage_https.setText(f"{v4_txt}  •  {v6_txt}{portal_txt}")
+        self.card_https.lbl_hint.setText("Prüfserver: Cloudflare & Google (HTTPS)")
+
+        # --- Stage 3: DNS (Uncached) ---
+        dns_thresh = h.dns_warn_ms if h.dns_warn_ms > 0 else HealthEvaluator.dns_warn_threshold(nm)
+        dns_warn_soft = 250.0 if nm in ("remote", "vpn") else 100.0
         if not self.config.enable_dns_monitor:
-            self.lbl_stage_dns.setText("DNS-Überwachung deaktiviert")
+            dns_state, dns_badge, dns_main = "neutral", "Aus", "Deaktiviert"
+            dns_detail = "DNS-Überwachung deaktiviert"
+            dns_hint = "In den Diagnose-Einstellungen aktivierbar"
+            self.bar_dns.set_metrics(None, threshold=dns_thresh, state="neutral")
         elif not self.config.health_uncached_dns:
             d_ip = sample.active_dns_ip or "-"
             d_ms = f"{sample.dns_ms:.1f} ms".replace(".", ",") if sample.dns_ms is not None else "n/a"
-            self.lbl_stage_dns.setText(f"Server {d_ip} • Standard-Check: {d_ms}")
+            dns_state = "warn" if (sample.dns_ms is not None and sample.dns_ms > dns_warn_soft) else ("ok" if sample.dns_ms is not None else "neutral")
+            dns_badge = "Langsam" if dns_state == "warn" else ("OK" if dns_state == "ok" else "n/a")
+            dns_main = d_ms
+            dns_detail = f"Server {d_ip} • Standard-Check"
+            dns_hint = f"Grenze: {dns_thresh:.0f} ms"
+            self.bar_dns.set_metrics(sample.dns_ms, threshold=dns_thresh, state=dns_state)
         elif h.dns_ok is None:
-            self.lbl_stage_dns.setText("Warte auf erste DNS-Prüfung…")
+            dns_state, dns_badge, dns_main = "neutral", "Prüfe…", "…"
+            dns_detail = "Warte auf erste DNS-Prüfung…"
+            dns_hint = "Direktabfrage ohne Zwischenspeicher"
+            self.bar_dns.set_metrics(None, threshold=dns_thresh, state="neutral")
         elif h.dns_ok:
             d_ms = f"{h.dns_ms:.1f} ms".replace(".", ",") if h.dns_ms is not None else "-"
-            self.lbl_stage_dns.setText(f"Server {h.dns_ip or '-'} • {d_ms} (ohne Cache)")
+            if h.dns_ms is not None and h.dns_ms > dns_thresh:
+                dns_state, dns_badge = "warn", "Langsam"
+            elif h.dns_ms is not None and h.dns_ms > dns_warn_soft:
+                dns_state, dns_badge = "warn", "Erhöht"
+            else:
+                dns_state, dns_badge = "ok", "OK"
+            dns_main = d_ms
+            dns_detail = f"Server {h.dns_ip or '-'} • Grenze: {dns_thresh:.0f} ms"
+            dns_hint = "Direkte Abfrage ohne Zwischenspeicher (Cache)"
+            self.bar_dns.set_metrics(h.dns_ms, threshold=dns_thresh, state=dns_state)
         else:
             d_err = _format_dns_error(h.dns_error)
-            self.lbl_stage_dns.setText(f"Server {h.dns_ip or '-'} • Gestört ({d_err})")
+            dns_state, dns_badge, dns_main = "dns_err", "Gestört", d_err
+            dns_detail = f"Server {h.dns_ip or '-'} • Gestört ({d_err})"
+            dns_hint = "Namensauflösung fehlgeschlagen"
+            self.bar_dns.set_metrics(dns_thresh * 1.25, threshold=dns_thresh, state="dns_err")
 
-        # 4. Quality 15s / Baseline / Utilization
+        self.card_dns.set_state(dns_state, dns_badge)
+        self.card_dns.lbl_main.setText(dns_main)
+        self.lbl_stage_dns.setText(dns_detail)
+        self.card_dns.lbl_hint.setText(dns_hint)
+
+        # --- Stage 4: Quality (Live 15s + Threshold Bars) ---
         p85_s = f"{h.wan_p95_ms:.0f} ms" if h.wan_p95_ms is not None else "-"
-        med_s = f"{h.wan_median_ms:.1f} ms".replace(".", ",") if h.wan_median_ms is not None else "-"
         jit_s = f"{h.wan_jitter_ms:.1f} ms".replace(".", ",")
         loss_s = f"{h.wan_loss_pct:.0f} %"
+        p95_lim = h.p95_warn_ms
+        jit_lim = h.jitter_warn_ms
+
+        ping_over = p95_lim is not None and h.wan_p95_ms is not None and h.wan_p95_ms > p95_lim
+        jit_over = jit_lim is not None and h.wan_jitter_ms > jit_lim
+        loss_high = h.wan_loss_pct >= 20.0
+        loss_warn = h.wan_loss_pct > 0.0
+
+        ping_bar_state = "warn" if ping_over else ("ok" if h.wan_p95_ms is not None else "neutral")
+        jit_bar_state = "warn" if jit_over else ("ok" if h.wan_p95_ms is not None else "neutral")
+
         if h.baseline_ready and h.baseline_rtt_ms is not None:
-            b_jit = f"{h.baseline_jitter_ms:.1f}".replace(".", ",") if h.baseline_jitter_ms is not None else "-"
-            base_s = f"{h.baseline_rtt_ms:.0f} ms / {b_jit} ms"
+            b_rtt_s = f"{h.baseline_rtt_ms:.0f} ms"
+            b_jit_s = f"{h.baseline_jitter_ms:.1f} ms".replace(".", ",") if h.baseline_jitter_ms is not None else "-"
+            p_lim_s = f" • Grenze: {p95_lim:.0f} ms" if p95_lim is not None else ""
+            j_lim_s = f" • Grenze: {jit_lim:.0f} ms" if jit_lim is not None else ""
+            self.lbl_ping_row.setText(f"Ping-Spitze (p85): {p85_s}  (Normal: {b_rtt_s}{p_lim_s})")
+            self.lbl_jitter_row.setText(f"Schwankung (Jitter): {jit_s}  (Normal: {b_jit_s}{j_lim_s})")
         else:
-            base_s = "Lernphase…"
-        load_s = f"Down {down_pct:.0f}% • Up {up_pct:.0f}%".replace(".", ",")
-        self.lbl_stage_quality.setText(
-            f"p85: {p85_s} • Med: {med_s} • Jitter: {jit_s} • Loss: {loss_s}\n"
-            f"Normalwert: {base_s} • Auslastung: {load_s}"
+            self.lbl_ping_row.setText(f"Ping-Spitze (p85): {p85_s}  (Normalwert lernt…)")
+            self.lbl_jitter_row.setText(f"Schwankung (Jitter): {jit_s}  (Normalwert lernt…)")
+
+        self.bar_ping.set_metrics(h.wan_p95_ms, threshold=p95_lim, baseline=h.baseline_rtt_ms, state=ping_bar_state)
+        self.bar_jitter.set_metrics(h.wan_jitter_ms, threshold=jit_lim, baseline=h.baseline_jitter_ms, state=jit_bar_state)
+
+        if st == HealthStatus.UNKNOWN:
+            qual_state, qual_badge = "neutral", "Prüfe…"
+        elif loss_high or st in (HealthStatus.OFFLINE, HealthStatus.ZOMBIE_WAN):
+            qual_state, qual_badge = "error", f"Verlust {loss_s}" if loss_high else "Offline"
+        elif ping_over and jit_over:
+            qual_state, qual_badge = "warn", "Latenz & Jitter"
+        elif ping_over:
+            qual_state, qual_badge = "warn", "Hohe Latenz"
+        elif jit_over:
+            qual_state, qual_badge = "warn", "Hoher Jitter"
+        elif loss_warn:
+            qual_state, qual_badge = "warn", f"Verlust {loss_s}"
+        else:
+            qual_state, qual_badge = "ok", "Stabil"
+
+        self.card_quality.set_state(qual_state, qual_badge)
+        load_s = f"↓ {down_pct:.0f} % • ↑ {up_pct:.0f} %".replace(".", ",")
+        self.lbl_stage_quality.setText(f"Paketverlust: {loss_s}  •  Auslastung: {load_s}")
+        self.card_quality.lbl_hint.setText(
+            "Weißer Strich = Normalwert • Gelber Strich = Warnschwelle"
+            if h.baseline_ready
+            else "Normalwert wird bei geringer Auslastung automatisch gelernt (~15 s)"
         )
 
-        # Advice & Tips
+        # --- Update Connection Pipeline Bar ---
+        self.pipeline_bar.set_states(
+            lan_state,
+            inet_state,
+            dns_state,
+            qual_state,
+            tooltips=(
+                f"Gateway {gw_txt}: {lan_rtt} ({lan_badge})",
+                f"Internet: {v4_txt} • {v6_txt}",
+                f"DNS: {dns_main} ({dns_badge})",
+                f"Qualität: Ping p85 {p85_s}, Jitter {jit_s}, Verlust {loss_s}",
+            ),
+        )
+
+        # --- Advice & Tips ---
         headline, bullets = build_health_advice(sample)
         self.lbl_advice_headline.setText(headline)
         html_bullets = "<br>".join(f"• {html.escape(line)}" for line in bullets)

@@ -168,10 +168,11 @@ class TestPingHistoryView(unittest.TestCase):
                     events_hint_h = tab.view_stack.sizeHint().height()
                     self.assertGreater(events_hint_h, chart_hint_h)
 
-                    # Stage labels in live tab must expand horizontally (no Breeze QFormLayout squish)
+                    # Stage cards and pipeline bar in live tab must expand horizontally
                     dlg.tabs.setCurrentIndex(InternetHealthDialog.TAB_LIVE)
                     _app.processEvents()
-                    self.assertGreater(dlg.lbl_stage_lan.width(), 400)
+                    self.assertGreater(dlg.lbl_stage_lan.width(), 300)
+                    self.assertGreater(dlg.pipeline_bar.width(), 600)
 
                     dlg.close()
             finally:

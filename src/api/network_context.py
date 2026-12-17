@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import socket
+import subprocess
 import sys
 
 NETWORK_MODE_LOCAL: str = "local"
@@ -133,6 +134,104 @@ def has_active_vpn_interface(sys_net_dir: Path | None = None) -> bool:
         return _has_linux_vpn_interface(sys_net_dir=sys_net_dir)
     if sys.platform == "win32":
         return _has_windows_vpn_interface()
+    return False
+
+
+def parse_nmcli_metered_output(output: str) -> bool:
+    """Return True if any connected NetworkManager device reports metered=yes (or yes (guessed))."""
+    if not output:
+        return False
+    connected = False
+    metered = False
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if not line:
+            if connected and metered:
+                return True
+            connected = False
+            metered = False
+            continue
+        upper = line.upper()
+        if upper.startswith("GENERAL.STATE:"):
+            val = line.split(":", 1)[1].strip()
+            connected = val.startswith("100")
+        elif upper.startswith("GENERAL.METERED:"):
+            val = line.split(":", 1)[1].strip().lower()
+            metered = val.startswith("yes") or val.startswith("ja")
+    return connected and metered
+
+
+def _has_linux_mobile_interface(sys_net_dir: Path | None = None) -> bool:
+    """Return True if an active WWAN/cellular or USB-tethering interface is UP on Linux."""
+    net_root = sys_net_dir or Path("/sys/class/net")
+    try:
+        entries = list(net_root.iterdir())
+    except OSError:
+        return False
+
+    for iface_dir in entries:
+        lower_name = iface_dir.name.lower()
+        if not lower_name.startswith(("wwan", "rmnet", "usb", "rndis")):
+            continue
+        try:
+            flags = int((iface_dir / "flags").read_text(encoding="utf-8").strip(), 16)
+        except (OSError, ValueError):
+            continue
+        if (flags & _LINUX_IFF_UP) and not (flags & _LINUX_IFF_LOOPBACK):
+            return True
+    return False
+
+
+def _is_linux_metered(sys_net_dir: Path | None = None) -> bool:
+    """Detect mobile hotspot / metered connection locally on Linux via sysfs & NetworkManager."""
+    if _has_linux_mobile_interface(sys_net_dir=sys_net_dir):
+        return True
+    if sys_net_dir is not None:
+        return False
+    try:
+        proc = subprocess.run(
+            ["nmcli", "-t", "-f", "GENERAL.STATE,GENERAL.METERED", "dev", "show"],
+            capture_output=True,
+            text=True,
+            timeout=1.2,
+            env={"LC_ALL": "C", "PATH": "/usr/local/bin:/usr/bin:/bin"},
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return parse_nmcli_metered_output(proc.stdout)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
+def _is_windows_metered() -> bool:
+    """Detect metered / mobile hotspot connection on Windows via WinRT ConnectionCost."""
+    try:
+        ps_cmd = (
+            "[void][Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime];"
+            "$p=[Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile();"
+            "if($p){$c=$p.GetConnectionCost();if($c.NetworkCostType -ne 'Unrestricted' -or $c.Roaming){'1'}else{'0'}}else{'0'}"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            creationflags=creationflags,
+            check=False,
+        )
+        return proc.returncode == 0 and proc.stdout.strip().endswith("1")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def is_metered_connection(sys_net_dir: Path | None = None) -> bool:
+    """Return True if the OS flags the active internet connection as metered / mobile hotspot."""
+    if sys_net_dir is not None or sys.platform.startswith("linux"):
+        return _is_linux_metered(sys_net_dir=sys_net_dir)
+    if sys.platform == "win32":
+        return _is_windows_metered()
     return False
 
 

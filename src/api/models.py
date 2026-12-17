@@ -49,6 +49,9 @@ class InternetHealthSnapshot:
     baseline_rtt_ms: float | None = None
     baseline_jitter_ms: float | None = None
     baseline_ready: bool = False
+    p95_warn_ms: float | None = None
+    jitter_warn_ms: float | None = None
+    dns_warn_ms: float = 200.0
     is_line_saturated: bool = False
     in_burst_mode: bool = False
     probe_count: int = 0
@@ -118,4 +121,5 @@ class TrafficSample:
     error_message: str = ""
     ping_lost: bool = False
     network_mode: str = "unknown"
+    is_metered: bool = False
     health: InternetHealthSnapshot = field(default_factory=InternetHealthSnapshot)

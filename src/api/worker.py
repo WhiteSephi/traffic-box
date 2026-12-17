@@ -12,7 +12,12 @@ from src.api.internet_health import InternetHealthMonitor
 from src.api.local_traffic import LocalTrafficMonitor
 from src.api.models import OnlineCounterStats, TrafficSample
 from src.api.net_health import NetworkHealthMonitor, set_shutting_down
-from src.api.network_context import classify_network_mode, has_active_vpn_interface
+from src.api.network_context import (
+    NETWORK_MODE_LOCAL,
+    classify_network_mode,
+    has_active_vpn_interface,
+    is_metered_connection,
+)
 from src.api.ping_history import PingHistoryStore
 from src.api.upnp_client import FritzUpnpClient
 from src.config import AppConfig, get_config_dir
@@ -60,11 +65,15 @@ class PollingWorker(QObject):
         self._box_unreachable: bool = False
         self._vpn_active: bool = False
         self._last_vpn_check_ts: float = -999.0
+        self._metered_active: bool = False
+        self._last_metered_check_ts: float = -999.0
+        self._last_metered_mode: str = ""
         self._busy = False
         self._stopped = False
 
     UPNP_RETRY_COOLDOWN_SEC: float = 10.0
     VPN_CHECK_INTERVAL_SEC: float = 10.0
+    METERED_CHECK_INTERVAL_SEC: float = 30.0
     MIN_POLL_GAP_SEC: float = 0.25
     HOME_BOX_OUTAGE_GRACE_SEC: float = 300.0
 
@@ -73,6 +82,19 @@ class PollingWorker(QObject):
             self._vpn_active = has_active_vpn_interface()
             self._last_vpn_check_ts = now_mono
         return self._vpn_active
+
+    def _is_metered_connection(self, now_mono: float, network_mode: str) -> bool:
+        """Check OS metered/hotspot flag at most once every 30s or on network-mode switch."""
+        if network_mode == NETWORK_MODE_LOCAL:
+            self._metered_active = False
+            self._last_metered_mode = network_mode
+            return False
+        mode_changed = network_mode != self._last_metered_mode
+        if mode_changed or (now_mono - self._last_metered_check_ts) >= self.METERED_CHECK_INTERVAL_SEC:
+            self._metered_active = is_metered_connection()
+            self._last_metered_check_ts = now_mono
+            self._last_metered_mode = network_mode
+        return self._metered_active
 
     def stop(self) -> None:
         """Immediately mark worker as stopped to abort pending/future polls during OS shutdown."""
@@ -256,6 +278,7 @@ class PollingWorker(QObject):
                 is_foreign_box=sample.is_foreign_box,
                 recent_home_box_outage=recent_home_outage,
             )
+            sample.is_metered = self._is_metered_connection(now, sample.network_mode)
 
             self.ping_history.configure(
                 enabled=self.config.enable_ping_history,
@@ -280,6 +303,7 @@ class PollingWorker(QObject):
                     router_error=self._last_box_error,
                     line_utilization=line_util,
                     ping_enabled=self.config.enable_ping_graph,
+                    network_mode=sample.network_mode,
                 )
                 sample.health = snapshot
                 if self.config.health_uncached_dns and self.config.enable_dns_monitor:

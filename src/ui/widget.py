@@ -354,12 +354,20 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         """Calculate the required compact mode height to prevent element overlapping."""
         base_scale = self.config.ui_scale
         extra = 0
-        if self.config.enable_local_traffic_monitor and self.config.show_local_traffic_in_header:
+        if (
+            self.config.enable_local_traffic_monitor
+            and self.config.show_local_traffic_in_header
+            and not self.lbl_pc_down.isVisible()
+        ):
             extra += int(round(14.0 * base_scale))
-        if self.config.enable_guest_monitor and self.config.show_guest_rate_labels:
+        if (
+            self.config.enable_guest_monitor
+            and self.config.show_guest_rate_labels
+            and not self.lbl_guest_down.isVisible()
+        ):
             extra += int(round(14.0 * base_scale))
         min_h = self.minimumSizeHint().height()
-        return max(min_h + 6, int(round(122.0 * base_scale)) + extra)
+        return max(min_h + 6 + extra, int(round(122.0 * base_scale)) + extra)
 
     def _on_position_settled(self) -> None:
         """Persist window position to disk and update KWin rules on Linux/Wayland."""
@@ -461,7 +469,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
             f"QLabel {{ color: {self.config.title_color}; "
             "background-color: rgba(255, 255, 255, 12); "
             "border: 1px solid rgba(255, 255, 255, 24); "
-            "border-radius: 9px; padding: 1px 7px; }}"
+            "border-radius: 9px; padding: 1px 7px; }"
         )
         self.lbl_footer.setStyleSheet(footer_css)
         self.lbl_footer.setVisible(self.config.show_session_totals)
@@ -957,7 +965,11 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
                 if sample.network_mode == "vpn":
                     label = "✓ VPN"
                 elif sample.network_mode == "remote" or sample.is_foreign_box:
-                    label = "✓ Unterwegs"
+                    if sample.is_metered:
+                        wide = self.width() >= int(round(390.0 * self.config.ui_scale))
+                        label = "✓ Unterwegs • Mobilfunk" if wide else "✓ Mobilfunk"
+                    else:
+                        label = "✓ Unterwegs"
                 elif not sample.box_reachable:
                     label = "⚠ Box nicht erreichbar"
                     txt_col, bg_col, border_col, _ = self._get_status_palette(
@@ -1031,6 +1043,10 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         warn_pal = self._get_status_palette(HealthStatus.DEGRADED, True)
         err_pal = self._get_status_palette(HealthStatus.DNS_ERROR, True)
 
+        is_relaxed = sample.network_mode in ("remote", "vpn")
+        dns_warn_ms = 250.0 if is_relaxed else 100.0
+        dns_err_ms = 500.0 if is_relaxed else 200.0
+
         if (
             self.config.enable_internet_health
             and self.config.health_uncached_dns
@@ -1064,12 +1080,12 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
 
             if h.dns_ms is not None:
                 ms_str = f"{h.dns_ms:.1f} ms".replace(".", ",")
-                if h.dns_ms > 200.0:
+                if h.dns_ms > dns_err_ms:
                     self.lbl_dns_pill.setText(f"⚠ DNS{dns_ip_label}{ms_str}")
                     self.lbl_dns_pill.setStyleSheet(
                         self._get_pill_style(err_pal[0], err_pal[1], err_pal[2])
                     )
-                elif h.dns_ms > 100.0:
+                elif h.dns_ms > dns_warn_ms:
                     self.lbl_dns_pill.setText(f"⚠ DNS{dns_ip_label}{ms_str}")
                     self.lbl_dns_pill.setStyleSheet(
                         self._get_pill_style(warn_pal[0], warn_pal[1], warn_pal[2])
@@ -1091,7 +1107,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
                 else ": "
             )
             ms_str = f"{sample.dns_ms:.1f} ms".replace(".", ",")
-            if sample.dns_ms > 100.0:
+            if sample.dns_ms > dns_warn_ms:
                 self.lbl_dns_pill.setText(f"⚠ DNS{dns_ip_label}{ms_str}")
                 self.lbl_dns_pill.setStyleSheet(
                     self._get_pill_style(warn_pal[0], warn_pal[1], warn_pal[2])
@@ -1185,6 +1201,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
             lines = [
                 "<b>Lokaler Netzwerk-Traffic (Fallback)</b>",
                 "Status: <b>Keine FRITZ!Box erreichbar</b> – zeige lokalen Adapter-Traffic",
+                *(["Verbindung: <b>Mobilfunk / Getakteter Hotspot</b>"] if sample.is_metered else []),
                 f"Skalierung: ↓ {max_down_mbps:.1f} Mbit/s • ↑ {max_up_mbps:.1f} Mbit/s".replace(
                     ".", ","
                 ),

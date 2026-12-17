@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 from src.api.internet_health import (
     BaselineTracker,
+    HealthEvaluator,
     HealthStatus,
     InternetHealthMonitor,
     SlidingWindowTracker,
@@ -539,6 +540,71 @@ class TestInternetHealthStates(unittest.TestCase):
                 router_error="HTTP Error 500: Internal Server Error",
             )
             self.assertEqual(mock_spawn.call_count, 2)
+
+    def test_remote_and_vpn_thresholds_relax_dns_and_latency(self) -> None:
+        """Remote/VPN modes use relaxed DNS (500 ms) and latency/jitter floors."""
+        base = BaselineTracker(min_samples=5)
+        for _ in range(10):
+            base.update(35.0, 12.0, is_healthy=True, line_utilization=0.1)
+        self.assertTrue(base.is_ready)
+        self.assertLess(base.p95_warn_threshold("local") or 0.0, 120.0)
+        self.assertGreaterEqual(base.p95_warn_threshold("remote") or 0.0, 250.0)
+        self.assertGreaterEqual(base.p95_warn_threshold("vpn") or 0.0, 250.0)
+        self.assertLess(base.jitter_warn_threshold("local") or 0.0, 40.0)
+        self.assertGreaterEqual(base.jitter_warn_threshold("remote") or 0.0, 60.0)
+
+        self.assertEqual(HealthEvaluator.dns_warn_threshold("local"), 200.0)
+        self.assertEqual(HealthEvaluator.dns_warn_threshold("remote"), 500.0)
+        self.assertEqual(HealthEvaluator.dns_warn_threshold("vpn"), 500.0)
+
+        # 350 ms DNS is DEGRADED in local, but STABLE in remote
+        mon_remote = self._make_monitor(
+            dns_fn=lambda srv: DnsQueryResult(ok=True, latency_ms=350.0, rcode=3),
+        )
+        mon_remote._network_mode = "remote"
+        mon_remote._is_local_fallback = True
+        snap_ok = mon_remote.run_probe_cycle()
+        self.assertEqual(snap_ok.status, HealthStatus.STABLE)
+
+        # > 500 ms DNS still triggers DEGRADED in remote (after hysteresis)
+        mon_slow = self._make_monitor(
+            dns_fn=lambda srv: DnsQueryResult(ok=True, latency_ms=560.0, rcode=3),
+        )
+        mon_slow._network_mode = "remote"
+        mon_slow._is_local_fallback = True
+        snap_slow = mon_slow.run_probe_cycle()
+        self.assertEqual(snap_slow.status, HealthStatus.DEGRADED)
+        self.assertEqual(snap_slow.short_tag, "DNS langsam")
+
+    def test_network_mode_switch_resets_baseline_and_wan_window(self) -> None:
+        """Switching between local and remote resets learned baseline to prevent stale alarms."""
+        mon = self._make_monitor(probe_interval_sec=120)
+        with patch.object(mon, "_spawn_probe_thread"):
+            # Establish a local baseline
+            mon._evaluator._committed = HealthStatus.STABLE
+            for _ in range(20):
+                mon.record_tick(
+                    18.0,
+                    box_reachable=True,
+                    physical_link_up=True,
+                    wan_connected=True,
+                    is_local_fallback=False,
+                    network_mode="local",
+                )
+            self.assertTrue(mon._baseline.is_ready)
+            self.assertIsNotNone(mon._baseline.baseline_rtt_ms)
+
+            # Switch to remote (hotspot): baseline & WAN window must reset
+            mon.record_tick(
+                65.0,
+                box_reachable=False,
+                physical_link_up=False,
+                wan_connected=False,
+                is_local_fallback=True,
+                network_mode="remote",
+            )
+            self.assertFalse(mon._baseline.is_ready)
+            self.assertIsNone(mon._baseline.baseline_rtt_ms)
 
 
 if __name__ == "__main__":
