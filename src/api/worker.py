@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 from PySide6.QtCore import QObject, Signal, Slot
@@ -57,7 +58,15 @@ class PollingWorker(QObject):
             retention_days=self.config.ping_history_retention_days,
         )
         self._cached_counters = OnlineCounterStats()
-        self._counter_tick: int = 0
+        self._guest_lock = threading.Lock()
+        self._guest_thread: threading.Thread | None = None
+        self._guest_in_flight: bool = False
+        self._guest_generation: int = 0
+        self._cached_guest_down_bps: float = 0.0
+        self._cached_guest_up_bps: float = 0.0
+        self._cached_guest_active: bool = False
+        self._last_guest_poll_ts: float = -999.0
+        self._last_counter_ok_ts: float = -999.0
         self._last_upnp_probe_ts: float = 0.0
         self._last_poll_completed_ts: float = -999.0
         self._last_home_box_ok_ts: float = -9999.0
@@ -78,6 +87,8 @@ class PollingWorker(QObject):
     MIN_POLL_GAP_SEC: float = 0.25
     HOME_BOX_OUTAGE_GRACE_SEC: float = 300.0
     SLOW_POLL_WARN_SEC: float = 1.5
+    GUEST_POLL_INTERVAL_SEC: float = 2.0
+    COUNTER_REFRESH_INTERVAL_SEC: float = 15.0
     COUNTER_RETRY_COOLDOWN_SEC: float = 30.0
 
     def _is_vpn_active(self, now_mono: float) -> bool:
@@ -99,9 +110,107 @@ class PollingWorker(QObject):
             self._last_metered_mode = network_mode
         return self._metered_active
 
+    def _reset_guest_cache(self) -> None:
+        """Invalidate any in-flight guest poll results and clear cached guest/counter data."""
+        with self._guest_lock:
+            self._guest_generation += 1
+            self._cached_guest_down_bps = 0.0
+            self._cached_guest_up_bps = 0.0
+            self._cached_guest_active = False
+            self._cached_counters = OnlineCounterStats()
+            self._last_guest_poll_ts = -999.0
+            self._last_counter_ok_ts = -999.0
+            self._last_counter_attempt_ts = -999.0
+
+    def _maybe_trigger_guest_poll(self, now: float) -> None:
+        """Launch a single-flight background thread for slow Fritz!OS WebUI polling if due."""
+        with self._guest_lock:
+            if (
+                self._stopped
+                or self._guest_in_flight
+                or (now - self._last_guest_poll_ts) < self.GUEST_POLL_INTERVAL_SEC
+            ):
+                return
+            if self._cached_counters.is_available:
+                need_counters = (now - self._last_counter_ok_ts) >= self.COUNTER_REFRESH_INTERVAL_SEC
+            else:
+                need_counters = (now - self._last_counter_attempt_ts) >= self.COUNTER_RETRY_COOLDOWN_SEC
+            self._guest_in_flight = True
+            self._last_guest_poll_ts = now
+            if need_counters:
+                self._last_counter_attempt_ts = now
+            generation = self._guest_generation
+            host = self.upnp.host
+            username = self.config.fritz_username
+            password = self.config.fritz_password
+            thread = threading.Thread(
+                target=self._run_guest_poll,
+                args=(generation, host, username, password, need_counters, now),
+                name="TrafficBoxGuestPoll",
+                daemon=True,
+            )
+            self._guest_thread = thread
+        thread.start()
+
+    def _run_guest_poll(
+        self,
+        generation: int,
+        host: str,
+        username: str,
+        password: str,
+        need_counters: bool,
+        trigger_ts: float,
+    ) -> None:
+        """Execute Fritz!OS guest traffic & online counter queries off the main poll loop."""
+        try:
+            if self._stopped:
+                return
+            self.guest_client.update_credentials(host, username, password)
+            t0 = time.monotonic()
+            g_down, g_up, g_ok = self.guest_client.fetch_guest_rates_bps()
+            dur_guest = time.monotonic() - t0
+            fresh_counters: OnlineCounterStats | None = None
+            dur_counters = 0.0
+            if need_counters and not self._stopped:
+                t1 = time.monotonic()
+                fresh_counters = self.guest_client.fetch_online_counters()
+                dur_counters = time.monotonic() - t1
+
+            with self._guest_lock:
+                if not self._stopped and self._guest_generation == generation:
+                    self._cached_guest_active = g_ok
+                    if g_ok:
+                        self._cached_guest_down_bps = g_down
+                        self._cached_guest_up_bps = g_up
+                    else:
+                        self._cached_guest_down_bps = 0.0
+                        self._cached_guest_up_bps = 0.0
+
+                    if fresh_counters is not None:
+                        if fresh_counters.is_available:
+                            self._cached_counters = fresh_counters
+                            self._last_counter_ok_ts = trigger_ts
+                        else:
+                            self._cached_counters = OnlineCounterStats()
+
+            logger.debug("Guest poll finished in %.2fs (counters=%.2fs)", dur_guest, dur_counters)
+        except Exception:
+            logger.debug("Unexpected error during background guest poll", exc_info=True)
+        finally:
+            with self._guest_lock:
+                self._guest_in_flight = False
+
+    def wait_for_guest_poll(self, timeout: float = 2.0) -> None:
+        """Wait for the active background guest poll thread to finish (for tests)."""
+        with self._guest_lock:
+            thread = self._guest_thread
+        if thread is not None:
+            thread.join(timeout=timeout)
+
     def stop(self) -> None:
         """Immediately mark worker as stopped to abort pending/future polls during OS shutdown."""
         self._stopped = True
+        self._reset_guest_cache()
         set_shutting_down(True)
         self.internet_health.stop()
         self.ping_history.flush(min_samples=5)
@@ -122,8 +231,6 @@ class PollingWorker(QObject):
             return
         self._busy = True
         dur_upnp = 0.0
-        dur_guest = 0.0
-        dur_counters = 0.0
         dur_ping = 0.0
         dur_local = 0.0
         dur_metered = 0.0
@@ -142,9 +249,6 @@ class PollingWorker(QObject):
                 )
             else:
                 self.upnp.update_target(self.config.fritzbox_host, self.config.upnp_port)
-                self.guest_client.update_credentials(
-                    self.upnp.host, self.config.fritz_username, self.config.fritz_password
-                )
                 self._last_upnp_probe_ts = now
                 prev_unreachable = self._box_unreachable
                 t0 = time.monotonic()
@@ -189,40 +293,19 @@ class PollingWorker(QObject):
                 and has_verified_box
                 and not self._stopped
             ):
-                self.guest_client.update_credentials(
-                    self.upnp.host,
-                    self.config.fritz_username,
-                    self.config.fritz_password,
-                )
-                t0 = time.monotonic()
-                g_down, g_up, g_ok = self.guest_client.fetch_guest_rates_bps()
-                dur_guest = time.monotonic() - t0
+                self._maybe_trigger_guest_poll(now)
+                with self._guest_lock:
+                    g_down = self._cached_guest_down_bps
+                    g_up = self._cached_guest_up_bps
+                    g_ok = self._cached_guest_active
+                    cached_counters = self._cached_counters
                 if g_ok:
                     sample.guest_download_bps = min(sample.download_bps, g_down)
                     sample.guest_upload_bps = min(sample.upload_bps, g_up)
                     sample.guest_active = True
-
-                need_counters = (
-                    self._counter_tick % 15 == 0
-                    or (
-                        not self._cached_counters.is_available
-                        and (now - self._last_counter_attempt_ts) >= self.COUNTER_RETRY_COOLDOWN_SEC
-                    )
-                )
-                if need_counters and not self._stopped:
-                    self._last_counter_attempt_ts = now
-                    t0 = time.monotonic()
-                    fresh_counters = self.guest_client.fetch_online_counters()
-                    dur_counters = time.monotonic() - t0
-                    if fresh_counters.is_available:
-                        self._cached_counters = fresh_counters
-                    else:
-                        self._cached_counters = OnlineCounterStats()
-                self._counter_tick += 1
-                sample.online_counters = self._cached_counters
+                sample.online_counters = cached_counters
             else:
-                self._counter_tick = 0
-                self._cached_counters = OnlineCounterStats()
+                self._reset_guest_cache()
 
             if self._stopped:
                 return
@@ -382,11 +465,9 @@ class PollingWorker(QObject):
             total_dur = end_mono - now
             if total_dur >= self.SLOW_POLL_WARN_SEC:
                 logger.warning(
-                    "Slow poll cycle: %.2fs (upnp=%.2fs, guest=%.2fs, counters=%.2fs, ping=%.2fs, local=%.2fs, metered=%.2fs)",
+                    "Slow poll cycle: %.2fs (upnp=%.2fs, ping=%.2fs, local=%.2fs, metered=%.2fs)",
                     total_dur,
                     dur_upnp,
-                    dur_guest,
-                    dur_counters,
                     dur_ping,
                     dur_local,
                     dur_metered,
@@ -428,13 +509,11 @@ class PollingWorker(QObject):
     @Slot()
     def reload_credentials(self) -> None:
         """Reset cached session and counters when user updates settings."""
-        self._cached_counters = OnlineCounterStats()
-        self._counter_tick = 0
+        self._reset_guest_cache()
         self._last_upnp_probe_ts = 0.0
         self._last_home_box_ok_ts = -9999.0
         self._last_box_error = ""
         self._box_unreachable = False
-        self._last_counter_attempt_ts = -999.0
         self.upnp.update_target(self.config.fritzbox_host, self.config.upnp_port)
         self.guest_client.update_credentials(
             self.upnp.host,

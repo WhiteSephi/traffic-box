@@ -4,6 +4,12 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.6.3] - 2026-12-18
+### Fixed
+- **Asynchrones Gastnetz- & Online-Zähler-Polling (`src/api/worker.py`):**
+  - Lagert die langsame Fritz!OS-WebUI-Abfrage (`fetch_guest_rates_bps`, `fetch_online_counters`) in einen nicht-blockierenden Single-Flight-Hintergrund-Thread (`TrafficBoxGuestPoll`, Intervall 2 s bzw. 15 s für Zähler) aus.
+  - Der Haupt-Poll (`UPnP + Ping + Local-PC`) wartet nicht mehr auf träge `data.lua`-Antworten der FRITZ!Box (z. B. 2,5–3,2 s) und hält so auch bei aktivem Gastnetz-Monitor den exakten 1-Sekunden-Takt im Live-Graph.
+
 ## [1.6.2] - 2026-12-18
 ### Added
 - **Slow-Poll-Diagnose & Fehler-Logging (`src/api/worker.py`, `src/api/fritz_monitor.py`):**

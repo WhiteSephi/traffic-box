@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock, patch
 import unittest
 
@@ -206,20 +207,81 @@ class TestWorkerLocalFallback(unittest.TestCase):
             return_value=OnlineCounterStats(is_available=False)
         )
 
-        # Tick 0: _counter_tick % 15 == 0 -> attempts counter fetch and fails
+        # Tick 0: attempts counter fetch and fails
         with patch("src.api.worker.time.monotonic", return_value=100.0):
             worker.poll_once()
+            worker.wait_for_guest_poll()
         self.assertEqual(worker.guest_client.fetch_online_counters.call_count, 1)
 
-        # Tick 1 (t=101s, within 30s cooldown): must NOT retry immediately
-        with patch("src.api.worker.time.monotonic", return_value=101.0):
+        # Tick 1 (t=103s, past GUEST_POLL_INTERVAL_SEC but within 30s counter cooldown): must NOT retry counters
+        with patch("src.api.worker.time.monotonic", return_value=103.0):
             worker.poll_once()
+            worker.wait_for_guest_poll()
         self.assertEqual(worker.guest_client.fetch_online_counters.call_count, 1)
 
         # Tick 2 (t=131s, cooldown elapsed): retries counter fetch
         with patch("src.api.worker.time.monotonic", return_value=131.0):
             worker.poll_once()
+            worker.wait_for_guest_poll()
         self.assertEqual(worker.guest_client.fetch_online_counters.call_count, 2)
+
+    def test_slow_guest_poll_does_not_block_main_poll(self) -> None:
+        """Main poll_once() emits sample immediately even when Fritz!OS guest WebUI blocks."""
+        config = AppConfig(
+            enable_guest_monitor=True,
+            fritz_password="changeme",
+            enable_local_fallback=False,
+            enable_local_traffic_monitor=False,
+            enable_ping_graph=False,
+            enable_dns_monitor=False,
+            enable_internet_health=False,
+        )
+        worker = PollingWorker(config)
+        worker.net_health.tick = MagicMock(return_value=(None, 0.0, "", None))
+        worker.upnp.fetch_sample = MagicMock(
+            return_value=TrafficSample(
+                box_reachable=True,
+                is_connected=True,
+                download_bps=500_000.0,
+                upload_bps=100_000.0,
+            )
+        )
+
+        guest_started = threading.Event()
+        release_guest = threading.Event()
+
+        def _blocking_guest() -> tuple[float, float, bool]:
+            guest_started.set()
+            release_guest.wait(timeout=2.0)
+            return (120_000.0, 20_000.0, True)
+
+        worker.guest_client.fetch_guest_rates_bps = MagicMock(side_effect=_blocking_guest)
+        worker.guest_client.fetch_online_counters = MagicMock(
+            return_value=OnlineCounterStats(is_available=True)
+        )
+
+        samples: list[TrafficSample] = []
+        worker.sample_ready.connect(samples.append)
+
+        try:
+            with patch("src.api.worker.time.monotonic", return_value=100.0):
+                worker.poll_once()
+
+            self.assertEqual(len(samples), 1)
+            self.assertFalse(samples[0].guest_active)
+            self.assertTrue(guest_started.wait(timeout=1.0))
+        finally:
+            release_guest.set()
+
+        worker.wait_for_guest_poll()
+
+        with patch("src.api.worker.time.monotonic", return_value=101.0):
+            worker.poll_once()
+
+        self.assertEqual(len(samples), 2)
+        self.assertTrue(samples[1].guest_active)
+        self.assertEqual(samples[1].guest_download_bps, 120_000.0)
+        self.assertEqual(samples[1].guest_upload_bps, 20_000.0)
 
     def test_slow_poll_logs_warning(self) -> None:
         """Poll cycles exceeding SLOW_POLL_WARN_SEC emit a warning with phase timings."""

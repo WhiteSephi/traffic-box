@@ -75,6 +75,7 @@ class TestWorkerForeignBox(unittest.TestCase):
         worker.sample_ready.connect(received_samples.append)
 
         worker.poll_once()
+        worker.wait_for_guest_poll()
 
         self.assertEqual(len(received_samples), 1)
         sample = received_samples[0]
@@ -142,6 +143,7 @@ class TestWorkerForeignBox(unittest.TestCase):
         worker.guest_client.fetch_online_counters = MagicMock(return_value=MagicMock(is_available=True))
 
         worker.poll_once()
+        worker.wait_for_guest_poll()
 
         self.assertEqual(worker.guest_client.host, "192.168.178.1")
         worker.guest_client.fetch_guest_rates_bps.assert_called_once()
