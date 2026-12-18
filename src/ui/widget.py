@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import sys
+import time
 
 from PySide6.QtCore import (
     QObject,
@@ -86,6 +87,8 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self._in_layout_transition: bool = False
         self._is_quitting: bool = False
         self._poll_in_flight: bool = False
+        self._poll_started_mono: float = 0.0
+        self._polling_started: bool = False
         self._was_compact: bool = self.config.compact_mode
         self._was_counters: bool = self.config.active_view == "counters"
         self._user_is_moving: bool = False
@@ -324,6 +327,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self._worker_thread.start()
 
         self._poll_timer = QTimer(self)
+        self._poll_timer.setSingleShot(True)
         self._poll_timer.timeout.connect(self._on_poll_timer_tick)
 
         app = QApplication.instance()
@@ -337,18 +341,32 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
     def _start_polling(self) -> None:
         if self._is_quitting:
             return
+        self._polling_started = True
         self._on_poll_timer_tick()
-        interval_ms = max(500, self.config.refresh_interval_sec * 1000)
-        self._poll_timer.start(interval_ms)
 
     def _on_poll_timer_tick(self) -> None:
         if self._is_quitting or self._poll_in_flight:
             return
         self._poll_in_flight = True
+        self._poll_started_mono = time.monotonic()
         self.request_poll.emit()
+
+    def _schedule_next_poll(self) -> None:
+        """Schedule the next single-shot poll using a deadline relative to the last poll start."""
+        if self._is_quitting or not self._polling_started or self._poll_in_flight:
+            return
+        interval_ms = max(500, self.config.refresh_interval_sec * 1000)
+        min_gap_ms = int(round(self._worker.MIN_POLL_GAP_SEC * 1000))
+        if self._poll_started_mono > 0.0:
+            elapsed_ms = int(round((time.monotonic() - self._poll_started_mono) * 1000))
+            delay_ms = max(min_gap_ms, interval_ms - elapsed_ms)
+        else:
+            delay_ms = interval_ms
+        self._poll_timer.start(delay_ms)
 
     def _on_poll_finished(self) -> None:
         self._poll_in_flight = False
+        self._schedule_next_poll()
 
     def _get_compact_height(self) -> int:
         """Calculate the required compact mode height to prevent element overlapping."""
@@ -535,8 +553,8 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         finally:
             self._in_layout_transition = False
 
-        if hasattr(self, "_poll_timer"):
-            self._poll_timer.setInterval(max(500, self.config.refresh_interval_sec * 1000))
+        if hasattr(self, "_poll_timer") and self._polling_started and not self._poll_in_flight:
+            self._schedule_next_poll()
 
         # Coupled darker shade for PC labels
         pc_down_col = QColor(self.config.download_color).darker(125).name()

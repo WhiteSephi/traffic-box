@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 import unittest
 
-from src.api.models import TrafficSample
+from src.api.models import OnlineCounterStats, TrafficSample
 from src.api.worker import PollingWorker
 from src.config import AppConfig
 
@@ -184,6 +184,58 @@ class TestWorkerLocalFallback(unittest.TestCase):
 
         self.assertEqual(len(samples), 2)
         self.assertEqual(finished_count, 3)
+
+    def test_online_counter_failure_respects_retry_cooldown(self) -> None:
+        """Failed online counter queries are retried only after COUNTER_RETRY_COOLDOWN_SEC."""
+        config = AppConfig(
+            enable_guest_monitor=True,
+            fritz_password="changeme",
+            enable_local_fallback=False,
+            enable_local_traffic_monitor=False,
+            enable_ping_graph=False,
+            enable_dns_monitor=False,
+            enable_internet_health=False,
+        )
+        worker = PollingWorker(config)
+        worker.net_health.tick = MagicMock(return_value=(None, 0.0, "", None))
+        worker.upnp.fetch_sample = MagicMock(
+            return_value=TrafficSample(box_reachable=True, is_connected=True)
+        )
+        worker.guest_client.fetch_guest_rates_bps = MagicMock(return_value=(0.0, 0.0, False))
+        worker.guest_client.fetch_online_counters = MagicMock(
+            return_value=OnlineCounterStats(is_available=False)
+        )
+
+        # Tick 0: _counter_tick % 15 == 0 -> attempts counter fetch and fails
+        with patch("src.api.worker.time.monotonic", return_value=100.0):
+            worker.poll_once()
+        self.assertEqual(worker.guest_client.fetch_online_counters.call_count, 1)
+
+        # Tick 1 (t=101s, within 30s cooldown): must NOT retry immediately
+        with patch("src.api.worker.time.monotonic", return_value=101.0):
+            worker.poll_once()
+        self.assertEqual(worker.guest_client.fetch_online_counters.call_count, 1)
+
+        # Tick 2 (t=131s, cooldown elapsed): retries counter fetch
+        with patch("src.api.worker.time.monotonic", return_value=131.0):
+            worker.poll_once()
+        self.assertEqual(worker.guest_client.fetch_online_counters.call_count, 2)
+
+    def test_slow_poll_logs_warning(self) -> None:
+        """Poll cycles exceeding SLOW_POLL_WARN_SEC emit a warning with phase timings."""
+        worker = self._make_worker(enable_fallback=False)
+        worker.upnp.fetch_sample = MagicMock(
+            return_value=TrafficSample(box_reachable=True, is_connected=True)
+        )
+
+        tick_times = iter([100.0, 100.0, 101.8, 101.8, 101.8, 101.8, 101.8, 101.8])
+        with (
+            patch("src.api.worker.time.monotonic", side_effect=lambda: next(tick_times, 101.8)),
+            self.assertLogs("trafficbox.worker", level="WARNING") as cm,
+        ):
+            worker.poll_once()
+
+        self.assertTrue(any("Slow poll cycle:" in msg for msg in cm.output))
 
 
 if __name__ == "__main__":

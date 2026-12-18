@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 import urllib.error
 import urllib.parse
@@ -21,6 +22,8 @@ from src.config import is_valid_host
 
 MIN_PBKDF2_ITERATIONS = 1_000
 MAX_PBKDF2_ITERATIONS = 100_000
+
+logger = logging.getLogger("trafficbox.fritz_monitor")
 
 
 class FritzGuestMonitorClient:
@@ -194,6 +197,7 @@ class FritzGuestMonitorClient:
                 self._next_attempt_time = time.monotonic() + cooldown_sec
                 return False
         except (urllib.error.URLError, ET.ParseError, TimeoutError, OSError, ValueError) as exc:
+            logger.debug("Fritz!OS session login failed: %s", exc)
             self._sid = "0000000000000000"
             self.last_error = f"Verbindungsfehler: {exc}"
             self._next_attempt_time = time.monotonic() + 15.0
@@ -270,7 +274,8 @@ class FritzGuestMonitorClient:
             with _urlopen_no_redirect(req, timeout=self.timeout) as resp:
                 raw_json = _read_bounded(resp).decode("utf-8", errors="replace")
             data = json.loads(raw_json)
-        except (urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError, ValueError):
+        except (urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError, ValueError) as exc:
+            logger.debug("Fritz!OS online counters request failed: %s", exc)
             self._sid = "0000000000000000"
             return stats
 
@@ -324,7 +329,8 @@ class FritzGuestMonitorClient:
             with _urlopen_no_redirect(req, timeout=self.timeout) as resp:
                 raw_json = _read_bounded(resp).decode("utf-8", errors="replace")
             data = json.loads(raw_json)
-        except (urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError, ValueError):
+        except (urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError, ValueError) as exc:
+            logger.debug("Fritz!OS guest traffic request failed: %s", exc)
             self._sid = "0000000000000000"
             return (0.0, 0.0, False)
 

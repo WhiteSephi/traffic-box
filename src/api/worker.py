@@ -68,6 +68,7 @@ class PollingWorker(QObject):
         self._metered_active: bool = False
         self._last_metered_check_ts: float = -999.0
         self._last_metered_mode: str = ""
+        self._last_counter_attempt_ts: float = -999.0
         self._busy = False
         self._stopped = False
 
@@ -76,6 +77,8 @@ class PollingWorker(QObject):
     METERED_CHECK_INTERVAL_SEC: float = 30.0
     MIN_POLL_GAP_SEC: float = 0.25
     HOME_BOX_OUTAGE_GRACE_SEC: float = 300.0
+    SLOW_POLL_WARN_SEC: float = 1.5
+    COUNTER_RETRY_COOLDOWN_SEC: float = 30.0
 
     def _is_vpn_active(self, now_mono: float) -> bool:
         if (now_mono - self._last_vpn_check_ts) >= self.VPN_CHECK_INTERVAL_SEC:
@@ -118,6 +121,12 @@ class PollingWorker(QObject):
             self.poll_finished.emit()
             return
         self._busy = True
+        dur_upnp = 0.0
+        dur_guest = 0.0
+        dur_counters = 0.0
+        dur_ping = 0.0
+        dur_local = 0.0
+        dur_metered = 0.0
         try:
             if (
                 self._box_unreachable
@@ -138,7 +147,9 @@ class PollingWorker(QObject):
                 )
                 self._last_upnp_probe_ts = now
                 prev_unreachable = self._box_unreachable
+                t0 = time.monotonic()
                 sample = self.upnp.fetch_sample()
+                dur_upnp = time.monotonic() - t0
                 self._box_unreachable = not sample.box_reachable
                 if self._box_unreachable != prev_unreachable:
                     if self._box_unreachable:
@@ -183,16 +194,26 @@ class PollingWorker(QObject):
                     self.config.fritz_username,
                     self.config.fritz_password,
                 )
+                t0 = time.monotonic()
                 g_down, g_up, g_ok = self.guest_client.fetch_guest_rates_bps()
+                dur_guest = time.monotonic() - t0
                 if g_ok:
                     sample.guest_download_bps = min(sample.download_bps, g_down)
                     sample.guest_upload_bps = min(sample.upload_bps, g_up)
                     sample.guest_active = True
 
-                if (
-                    self._counter_tick % 15 == 0 or not self._cached_counters.is_available
-                ) and not self._stopped:
+                need_counters = (
+                    self._counter_tick % 15 == 0
+                    or (
+                        not self._cached_counters.is_available
+                        and (now - self._last_counter_attempt_ts) >= self.COUNTER_RETRY_COOLDOWN_SEC
+                    )
+                )
+                if need_counters and not self._stopped:
+                    self._last_counter_attempt_ts = now
+                    t0 = time.monotonic()
                     fresh_counters = self.guest_client.fetch_online_counters()
+                    dur_counters = time.monotonic() - t0
                     if fresh_counters.is_available:
                         self._cached_counters = fresh_counters
                     else:
@@ -212,10 +233,12 @@ class PollingWorker(QObject):
                 self.config.enable_internet_health
                 and self.config.health_uncached_dns
             )
+            t0 = time.monotonic()
             ping_val, jitter_val, dns_ip, dns_ms = self.net_health.tick(
                 check_ping=self.config.enable_ping_graph,
                 check_dns=self.config.enable_dns_monitor and not use_uncached_dns,
             )
+            dur_ping = time.monotonic() - t0
             sample.ping_ms = ping_val
             sample.jitter_ms = jitter_val
             sample.ping_lost = bool(self.config.enable_ping_graph and ping_val is None)
@@ -231,7 +254,9 @@ class PollingWorker(QObject):
                 and self.config.enable_local_fallback
                 and not self._stopped
             ):
+                t0 = time.monotonic()
                 pc_down, pc_up, pc_ok = self.local_traffic.fetch_rates_bps()
+                dur_local = time.monotonic() - t0
                 if pc_ok:
                     sample.is_local_fallback = True
                     sample.is_connected = True
@@ -246,7 +271,9 @@ class PollingWorker(QObject):
                 and sample.is_connected
                 and self.config.enable_local_traffic_monitor
             ):
+                t0 = time.monotonic()
                 pc_down, pc_up, pc_ok = self.local_traffic.fetch_rates_bps()
+                dur_local = time.monotonic() - t0
                 if pc_ok:
                     sample.local_pc_active = True
                     # Detect LAN/NAS spikes (where local traffic significantly exceeds Fritz!Box WAN throughput)
@@ -278,7 +305,9 @@ class PollingWorker(QObject):
                 is_foreign_box=sample.is_foreign_box,
                 recent_home_box_outage=recent_home_outage,
             )
+            t0 = time.monotonic()
             sample.is_metered = self._is_metered_connection(now, sample.network_mode)
+            dur_metered = time.monotonic() - t0
 
             self.ping_history.configure(
                 enabled=self.config.enable_ping_history,
@@ -349,7 +378,20 @@ class PollingWorker(QObject):
         except Exception:
             logger.exception("Unexpected error during polling cycle")
         finally:
-            self._last_poll_completed_ts = time.monotonic()
+            end_mono = time.monotonic()
+            total_dur = end_mono - now
+            if total_dur >= self.SLOW_POLL_WARN_SEC:
+                logger.warning(
+                    "Slow poll cycle: %.2fs (upnp=%.2fs, guest=%.2fs, counters=%.2fs, ping=%.2fs, local=%.2fs, metered=%.2fs)",
+                    total_dur,
+                    dur_upnp,
+                    dur_guest,
+                    dur_counters,
+                    dur_ping,
+                    dur_local,
+                    dur_metered,
+                )
+            self._last_poll_completed_ts = end_mono
             self._busy = False
             self.poll_finished.emit()
 
@@ -392,6 +434,7 @@ class PollingWorker(QObject):
         self._last_home_box_ok_ts = -9999.0
         self._last_box_error = ""
         self._box_unreachable = False
+        self._last_counter_attempt_ts = -999.0
         self.upnp.update_target(self.config.fritzbox_host, self.config.upnp_port)
         self.guest_client.update_credentials(
             self.upnp.host,

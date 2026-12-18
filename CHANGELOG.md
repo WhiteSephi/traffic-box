@@ -4,6 +4,18 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.6.2] - 2026-12-18
+### Added
+- **Slow-Poll-Diagnose & Fehler-Logging (`src/api/worker.py`, `src/api/fritz_monitor.py`):**
+  - Loggt langsame Polling-Zyklen (`≥ 1,5 s`) automatisch als `WARNING` mit Aufschlüsselung der Teilzeiten (`upnp`, `guest`, `counters`, `ping`, `local`, `metered`) in `trafficbox.log`.
+  - Protokolliert fehlgeschlagene Fritz!OS-WebUI-Aufrufe (`_ensure_session`, `fetch_online_counters`, `fetch_guest_rates_bps`) im Debug-Log (`trafficbox.fritz_monitor`).
+
+### Fixed
+- **Polling-Timer-Aliasing (`src/ui/widget.py`, `src/ui/widget_window.py`):**
+  - Stellt `_poll_timer` von einem starren periodischen Timer auf einen **SingleShot-Deadline-Timer** um, der den nächsten Tick relativ zum Startzeitpunkt des letzten Polls plant (`max(MIN_POLL_GAP_SEC, interval - elapsed)`). Damit kippt ein 1-Sekunden-Intervall nicht mehr in einen harten 2-Sekunden-Takt, wenn ein Zyklus knapp über 1,0 s dauert.
+- **Online-Zähler Retry-Cooldown (`src/api/worker.py`):**
+  - Begrenzt erneute Versuche von `fetch_online_counters()` nach einem Fehlschlag über `COUNTER_RETRY_COOLDOWN_SEC` (30 s), statt den Abruf bei jedem einzelnen Tick zu wiederholen.
+
 ## [1.6.1] - 2026-12-17
 ### Changed
 - **Kontextmenü & Darstellungsmodi (`src/ui/widget_window.py`, `src/ui/widget.py`):**

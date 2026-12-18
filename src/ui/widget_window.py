@@ -525,7 +525,8 @@ class TrafficBoxWindowMixin:
 
     def _reset_session_counter(self) -> None:
         self.request_reset_session.emit()
-        self.request_poll.emit()
+        self._poll_timer.stop()
+        self._on_poll_timer_tick()
 
     def _toggle_visibility(self) -> None:
         if self.isVisible():
@@ -603,7 +604,8 @@ class TrafficBoxWindowMixin:
     def _on_settings_applied(self) -> None:
         self._apply_config_visuals()
         self.request_reload_credentials.emit()
-        self.request_poll.emit()
+        self._poll_timer.stop()
+        self._on_poll_timer_tick()
 
     def _stop_background_tasks(self, save_state: bool = True) -> None:
         """Immediately halt polling timer and worker thread (safe to call multiple times)."""
