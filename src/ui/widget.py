@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
+    QScreen,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -58,6 +59,10 @@ from src.ui.graph_canvas import SplitTrafficGraphWidget
 from src.ui.health_dialog import ClickablePillLabel, InternetHealthDialog
 from src.ui.icons import create_arrow_pixmap, create_ui_icon
 from src.ui.online_counter_view import OnlineCounterView
+from src.ui.screen_placement import (
+    get_screen_id,
+    resolve_widget_placement,
+)
 from src.ui.settings_dlg import SettingsDialog
 from src.ui.tray import create_router_icon
 from src.ui.widget_window import TrafficBoxWindowMixin, VisualSizeGrip
@@ -94,10 +99,15 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self._user_is_moving: bool = False
         self._last_drag_pos: QPoint | None = None
         self._last_icon_led_color: str = ""
+        self._on_fallback_screen: bool = False
 
         self._save_pos_timer = QTimer(self)
         self._save_pos_timer.setSingleShot(True)
         self._save_pos_timer.timeout.connect(self._on_position_settled)
+
+        self._screen_change_timer = QTimer(self)
+        self._screen_change_timer.setSingleShot(True)
+        self._screen_change_timer.timeout.connect(self._on_screens_changed)
 
         self._configure_window_flags()
         self._build_ui()
@@ -334,6 +344,14 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         if isinstance(app, QApplication):
             app.aboutToQuit.connect(self._on_app_about_to_quit)
             app.commitDataRequest.connect(self._on_commit_data_request)
+            app.screenAdded.connect(self._on_screen_added)
+            app.screenRemoved.connect(self._schedule_screen_recheck)
+            app.primaryScreenChanged.connect(self._schedule_screen_recheck)
+            for screen in app.screens():
+                screen.availableGeometryChanged.connect(
+                    self._schedule_screen_recheck,
+                    Qt.ConnectionType.UniqueConnection,
+                )
 
         delay_ms = max(0, self.config.start_delay_sec * 1000)
         QTimer.singleShot(delay_ms, self._start_polling)
@@ -387,11 +405,89 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         min_h = self.minimumSizeHint().height()
         return max(min_h + 6 + extra, int(round(122.0 * base_scale)) + extra)
 
+    def _on_screen_added(self, screen: QScreen) -> None:
+        """Watch newly connected screen geometry and re-evaluate widget placement."""
+        if self._is_quitting:
+            return
+        try:
+            screen.availableGeometryChanged.connect(
+                self._schedule_screen_recheck,
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except Exception:
+            pass
+        self._schedule_screen_recheck()
+
+    def _schedule_screen_recheck(self, *_args: object) -> None:
+        """Debounce live monitor layout changes before relocating the widget."""
+        if not self._is_quitting and hasattr(self, "_screen_change_timer"):
+            self._screen_change_timer.start(350)
+
+    def _disconnect_screen_signals(self) -> None:
+        """Disconnect QApplication and QScreen change signals during shutdown."""
+        app = QApplication.instance()
+        if not isinstance(app, QApplication):
+            return
+        for sig, slot in (
+            (app.screenAdded, self._on_screen_added),
+            (app.screenRemoved, self._schedule_screen_recheck),
+            (app.primaryScreenChanged, self._schedule_screen_recheck),
+        ):
+            try:
+                sig.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        for screen in app.screens():
+            try:
+                screen.availableGeometryChanged.disconnect(self._schedule_screen_recheck)
+            except (RuntimeError, TypeError):
+                pass
+
+    def _capture_screen_preference(self, pos: QPoint) -> None:
+        """Store global coordinates plus preferred screen ID and relative offset."""
+        self.config.pos_x = pos.x()
+        self.config.pos_y = pos.y()
+        center = QPoint(pos.x() + self.width() // 2, pos.y() + self.height() // 2)
+        screen = QApplication.screenAt(center) or self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.config.preferred_screen = get_screen_id(screen)
+            self.config.screen_offset_x = max(0, pos.x() - avail.x())
+            self.config.screen_offset_y = max(0, pos.y() - avail.y())
+        self._on_fallback_screen = False
+
+    def _on_screens_changed(self) -> None:
+        """Move widget to preferred screen when it returns, or to primary fallback if missing."""
+        if self._is_quitting or self._user_is_moving:
+            return
+        target_pos, is_fallback = resolve_widget_placement(
+            QApplication.screens(),
+            QApplication.primaryScreen(),
+            self.size(),
+            pos_x=self.config.pos_x,
+            pos_y=self.config.pos_y,
+            preferred_screen=self.config.preferred_screen,
+            screen_offset_x=self.config.screen_offset_x,
+            screen_offset_y=self.config.screen_offset_y,
+        )
+        self._on_fallback_screen = is_fallback
+        if target_pos is not None and target_pos != self.pos():
+            self._in_layout_transition = True
+            try:
+                self.move(target_pos)
+            finally:
+                self._in_layout_transition = False
+            if sys.platform == "linux":
+                sync_kwin_position_rule(
+                    target_pos.x(), target_pos.y(), window_title=self.config.title
+                )
+
     def _on_position_settled(self) -> None:
-        """Persist window position to disk and update KWin rules on Linux/Wayland."""
+        """Persist window position and preferred screen to disk after a drag."""
         self._user_is_moving = False
         self._last_drag_pos = None
-        if self.isVisible() and self.config.pos_x >= 0 and self.config.pos_y >= 0:
+        if self.isVisible():
+            self._capture_screen_preference(self.pos())
             self.config.save()
             if sys.platform == "linux":
                 sync_kwin_position_rule(self.config.pos_x, self.config.pos_y, window_title=self.config.title)
@@ -404,29 +500,23 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         h = self._get_compact_height() if self.config.compact_mode else max(min_h, self.config.widget_height)
         self.resize(w, h)
 
-        target_pos = QPoint(self.config.pos_x, self.config.pos_y)
-        is_on_screen = False
-        if self.config.pos_x >= 0 and self.config.pos_y >= 0:
-            for s in QApplication.screens():
-                if s.availableGeometry().intersects(QRect(target_pos, QSize(w, h))):
-                    is_on_screen = True
-                    break
-
-        if is_on_screen:
+        target_pos, is_fallback = resolve_widget_placement(
+            QApplication.screens(),
+            QApplication.primaryScreen(),
+            QSize(w, h),
+            pos_x=self.config.pos_x,
+            pos_y=self.config.pos_y,
+            preferred_screen=self.config.preferred_screen,
+            screen_offset_x=self.config.screen_offset_x,
+            screen_offset_y=self.config.screen_offset_y,
+        )
+        self._on_fallback_screen = is_fallback
+        if target_pos is not None:
             if sys.platform == "linux":
                 sync_kwin_position_rule(target_pos.x(), target_pos.y(), window_title=self.config.title)
             self.move(target_pos)
             # Re-apply position slightly deferred after mapping to override aggressive compositor centering
-            QTimer.singleShot(150, lambda: self.move(target_pos))
-        else:
-            screen = QApplication.primaryScreen()
-            if screen:
-                avail = screen.availableGeometry()
-                default_pos = QPoint(avail.right() - w - 24, avail.bottom() - h - 24)
-                if sys.platform == "linux":
-                    sync_kwin_position_rule(default_pos.x(), default_pos.y(), window_title=self.config.title)
-                self.move(default_pos)
-                QTimer.singleShot(150, lambda: self.move(default_pos))
+            QTimer.singleShot(150, lambda p=target_pos: self.move(p))
 
     def _apply_config_visuals(self) -> None:
         """Apply colors, fonts, compact mode, and window flags from AppConfig."""

@@ -154,6 +154,9 @@ class AppConfig:
     widget_height: int = 300
     pos_x: int = -1
     pos_y: int = -1
+    preferred_screen: str = ""
+    screen_offset_x: int = -1
+    screen_offset_y: int = -1
     settings_pos_x: int = -1
     settings_pos_y: int = -1
     settings_width: int = 680
@@ -254,6 +257,11 @@ class AppConfig:
         self.opacity = _safe_int(self.opacity, 85, 20, 100)
         self.widget_width = _safe_int(self.widget_width, 460, 200, 3840)
         self.widget_height = _safe_int(self.widget_height, 300, 80, 2160)
+        self.pos_x = _safe_int(self.pos_x, -1, -20000, 20000)
+        self.pos_y = _safe_int(self.pos_y, -1, -20000, 20000)
+        self.preferred_screen = str(self.preferred_screen or "").strip()[:256]
+        self.screen_offset_x = _safe_int(self.screen_offset_x, -1, -1, 20000)
+        self.screen_offset_y = _safe_int(self.screen_offset_y, -1, -1, 20000)
         self.settings_pos_x = _safe_int(self.settings_pos_x, -1, -10000, 10000)
         self.settings_pos_y = _safe_int(self.settings_pos_y, -1, -10000, 10000)
         self.settings_width = _safe_int(self.settings_width, 680, 500, 3840)

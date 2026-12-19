@@ -4,6 +4,17 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.6.4] - 2026-12-19
+### Added
+- **Monitor-Gedächtnis & Live-Monitor-Wechsel (`src/ui/screen_placement.py`, `src/config.py`, `src/ui/widget.py`, `src/ui/widget_window.py`):**
+  - Speichert neben `pos_x`/`pos_y` automatisch eine stabile Monitor-Kennung (`preferred_screen` via Hersteller/Modell/Seriennummer bzw. OS-Monitorname) sowie die relative Position innerhalb dieses Monitors (`screen_offset_x`, `screen_offset_y`).
+  - Reagiert zur Laufzeit (350-ms-Debounce auf `screenAdded`, `screenRemoved`, `primaryScreenChanged`, `availableGeometryChanged`): Fehlt der Wunsch-Monitor, weicht das Widget temporär auf den Hauptbildschirm aus, ohne die Wunsch-Position zu überschreiben; kehrt der Monitor zurück, wandert TrafficBox automatisch wieder an seinen Platz (auch bei geänderter Monitor-Anordnung).
+  - Neuer Kontext-/Tray-Menü-Eintrag **„Position zurücksetzen“** holt das Widget jederzeit sofort auf den Hauptbildschirm zurück.
+
+### Fixed
+- **Off-Screen-Schutz & Multi-Monitor-Koordinaten (`src/ui/screen_placement.py`, `src/config.py`):**
+  - Unterstützt negative Koordinaten für Monitore links/oberhalb des Hauptbildschirms und prüft echte Mindestsichtbarkeit (≥ 40×40 px Schnittfläche statt 1-Pixel-`intersects()`), sodass das Widget nach Monitor-Wechseln nicht mehr am Bildschirmrand verschwindet.
+
 ## [1.6.3] - 2026-12-18
 ### Fixed
 - **Asynchrones Gastnetz- & Online-Zähler-Polling (`src/api/worker.py`):**

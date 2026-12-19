@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from src.autostart import sync_kwin_position_rule
 from src.ui.health_dialog import InternetHealthDialog
+from src.ui.screen_placement import default_position_for_screen, is_rect_meaningfully_visible
 from src.ui.settings_dlg import SettingsDialog
 
 
@@ -258,8 +259,7 @@ class TrafficBoxWindowMixin:
             self._drag_offset = None
             if self._user_is_moving:
                 pos = self._last_drag_pos if self._last_drag_pos is not None else self.pos()
-                self.config.pos_x = pos.x()
-                self.config.pos_y = pos.y()
+                self._capture_screen_preference(pos)
                 self._last_drag_pos = None
                 if not self.config.compact_mode:
                     self.config.widget_width = self.width()
@@ -436,6 +436,10 @@ class TrafficBoxWindowMixin:
         act_lock.triggered.connect(self._toggle_lock_pos)
         menu.addAction(act_lock)
 
+        act_reset_pos = QAction("Position zurücksetzen", self)
+        act_reset_pos.triggered.connect(self._reset_position)
+        menu.addAction(act_reset_pos)
+
         menu.addSeparator()
 
         act_reset_session = QAction("Zähler „Seit Widget-Start“ zurücksetzen", self)
@@ -522,6 +526,25 @@ class TrafficBoxWindowMixin:
         self.config.locked_pos = checked
         self.config.save()
         self._apply_config_visuals()
+
+    def _reset_position(self) -> None:
+        """Reset widget position to the primary screen and persist it as the new preference."""
+        screens = QApplication.screens()
+        screen = QApplication.primaryScreen() or (screens[0] if screens else None)
+        if screen is None:
+            return
+        target = default_position_for_screen(screen, self.size())
+        self._in_layout_transition = True
+        try:
+            self.move(target)
+        finally:
+            self._in_layout_transition = False
+        self.show()
+        self.raise_()
+        self._capture_screen_preference(target)
+        self.config.save()
+        if sys.platform == "linux":
+            sync_kwin_position_rule(target.x(), target.y(), window_title=self.config.title)
 
     def _reset_session_counter(self) -> None:
         self.request_reset_session.emit()
@@ -613,6 +636,9 @@ class TrafficBoxWindowMixin:
             return
         self._is_quitting = True
         self._save_pos_timer.stop()
+        if hasattr(self, "_screen_change_timer"):
+            self._screen_change_timer.stop()
+        self._disconnect_screen_signals()
         self._poll_timer.stop()
         self._worker.stop()
 
@@ -625,13 +651,15 @@ class TrafficBoxWindowMixin:
                     pass
 
         if save_state:
-            self.config.pos_x = self.x()
-            self.config.pos_y = self.y()
+            if not self._on_fallback_screen and is_rect_meaningfully_visible(
+                self.frameGeometry(), QApplication.screens()
+            ):
+                self._capture_screen_preference(self.pos())
             if not self.config.compact_mode:
                 self.config.widget_width = self.width()
                 self.config.widget_height = self.height()
             self.config.save()
-            if sys.platform == "linux":
+            if sys.platform == "linux" and not self._on_fallback_screen:
                 sync_kwin_position_rule(self.config.pos_x, self.config.pos_y, window_title=self.config.title)
 
         if self._worker_thread.isRunning():
