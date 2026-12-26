@@ -4,6 +4,12 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.8.2] - 2026-12-26
+### Fixed
+- **Windows-Mindestbreite im Analyse-Tab (`src/ui/ping_history_insights_view.py`):**
+  - Begrenzt die `minimumSizeHint`-Breite der `QProgressBar`-Balken und Labels im 2×2-Teilbewertungs-Grid sowie in der Netzwerk-Vergleichstabelle (`setMinimumWidth(0)` / `QSizePolicy.Policy.Ignored`), damit `PingHistoryTab` auch unter Windows (`QWindowsVistaStyle`) sauber unter 460 px Mindestbreite bleibt.
+  - Korrigiert das doppelte `&` in der Überschrift `Auffälligkeiten & Insights`.
+
 ## [1.8.1] - 2026-12-26
 ### Fixed
 - **Kompaktere Segment-Buttons im Langzeit-Verlauf (`src/ui/ping_history_view.py`):**

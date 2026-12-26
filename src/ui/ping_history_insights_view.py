@@ -130,7 +130,7 @@ class PingHistoryInsightsWidget(QWidget):
         self._root.addWidget(self._score_card)
 
         # Insights section
-        self._lbl_insights_hdr = QLabel("Auffälligkeiten && Insights")
+        self._lbl_insights_hdr = QLabel("Auffälligkeiten & Insights")
         self._lbl_insights_hdr.setStyleSheet("color: #94A3B8; font-size: 8.2pt; font-weight: bold;")
         self._root.addWidget(self._lbl_insights_hdr)
 
@@ -240,11 +240,12 @@ class PingHistoryInsightsWidget(QWidget):
             head = QHBoxLayout()
             head.setSpacing(4)
             lbl_n = QLabel(sub.label)
+            lbl_n.setMinimumWidth(0)
+            lbl_n.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             lbl_n.setStyleSheet("color: #E2E8F0; font-size: 7.9pt; font-weight: 600; border: none;")
             lbl_s = QLabel(str(sub.score))
             lbl_s.setStyleSheet(f"color: {sub.status_color}; font-size: 8.2pt; font-weight: bold; border: none;")
-            head.addWidget(lbl_n)
-            head.addStretch(1)
+            head.addWidget(lbl_n, 1)
             head.addWidget(lbl_s)
             lay.addLayout(head)
 
@@ -252,6 +253,8 @@ class PingHistoryInsightsWidget(QWidget):
             bar.setRange(0, 100)
             bar.setValue(sub.score)
             bar.setTextVisible(False)
+            bar.setMinimumWidth(0)
+            bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             bar.setFixedHeight(5)
             bar.setStyleSheet(
                 "QProgressBar { background-color: #232B38; border: none; border-radius: 2px; }"
@@ -333,6 +336,7 @@ class PingHistoryInsightsWidget(QWidget):
         headers = ("Netz", "Median", "p95", "Jitter", "Verlust")
         for c, title in enumerate(headers):
             lbl = QLabel(title)
+            lbl.setMinimumWidth(0)
             lbl.setStyleSheet("color: #94A3B8; font-size: 7.6pt; font-weight: bold; border: none;")
             lbl.setAlignment(Qt.AlignmentFlag.AlignLeft if c == 0 else Qt.AlignmentFlag.AlignRight)
             self._cmp_grid.addWidget(lbl, 0, c)
@@ -347,6 +351,7 @@ class PingHistoryInsightsWidget(QWidget):
             )
             for c, val in enumerate(vals):
                 lbl = QLabel(val)
+                lbl.setMinimumWidth(0)
                 lbl.setStyleSheet(
                     "color: #F8FAFC; font-size: 7.9pt; font-weight: 600; border: none;"
                     if c == 0
