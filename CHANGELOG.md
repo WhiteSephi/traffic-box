@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.8.1] - 2026-12-26
+### Fixed
+- **Kompaktere Segment-Buttons im Langzeit-Verlauf (`src/ui/ping_history_view.py`):**
+  - Kürzt die Beschriftungen von `Verlauf & Profil` / `Störungs-Chronik` auf `Verlauf` / `Chronik` / `Analyse` (mit Tooltips), damit die Kopfzeile auch zusammen mit dem Netzwerk-Filter auf Windows sauber unter 460 px Mindestbreite bleibt.
+
 ## [1.8.0] - 2026-12-26
 ### Added
 - **Langzeit-Analyse, Qualitäts-Score & Anomalie-Erkennung (`src/api/ping_history_insights.py`, `src/ui/ping_history_insights_view.py`, `src/ui/ping_history_view.py`):**

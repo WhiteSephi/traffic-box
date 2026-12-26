@@ -246,16 +246,19 @@ class PingHistoryTab(QWidget):
         self._view_seg_group = QButtonGroup(self)
         self._view_seg_group.setExclusive(True)
 
-        self.btn_view_chart = QPushButton("Verlauf && Profil")
+        self.btn_view_chart = QPushButton("Verlauf")
+        self.btn_view_chart.setToolTip("Verlauf & Tageszeit-Profil")
         self.btn_view_chart.setCheckable(True)
         self.btn_view_chart.setChecked(True)
         self.btn_view_chart.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.btn_view_events = QPushButton("Störungs-Chronik")
+        self.btn_view_events = QPushButton("Chronik")
+        self.btn_view_events.setToolTip("Störungs-Chronik & Verfügbarkeit")
         self.btn_view_events.setCheckable(True)
         self.btn_view_events.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.btn_view_analysis = QPushButton("Analyse")
+        self.btn_view_analysis.setToolTip("Leitungs-Score, Ausreißer & Netzwerk-Vergleich")
         self.btn_view_analysis.setCheckable(True)
         self.btn_view_analysis.setCursor(Qt.CursorShape.PointingHandCursor)
 
