@@ -4,6 +4,16 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.8.0] - 2026-12-26
+### Added
+- **Langzeit-Analyse, Qualitäts-Score & Anomalie-Erkennung (`src/api/ping_history_insights.py`, `src/ui/ping_history_insights_view.py`, `src/ui/ping_history_view.py`):**
+  - Neuer dritter Unter-Tab **`Analyse`** im Langzeit-Verlauf (rein lokal & offline auf Basis von `ping_history.db`, ohne externe APIs):
+    - **Leitungs-Score (`A+`–`F`, 0–100 Punkte)** mit vier Teilbewertungen (*Latenz & Gaming*, *Stabilität & Calls*, *Verlust & Uptime*, *Bufferbloat*) sowie persönlichem Normalbereich (`p10–p90`).
+    - **Automatische Insights & Ausreißer-Erkennung:** Robuste Baseline (Median & MAD), Abend-/Stoßzeiten-Check (18–23 Uhr vs. Tag), Bufferbloat-Delta (Ruhelast vs. Last), Vorperioden-Trend, DNS-Hinweis sowie Top-Ausreißer-Phasen inkl. automatischer `LAN/WLAN`- vs. `ISP/Strecke`-Zuordnung.
+    - **Netzwerk-Vergleich:** Stellt `Heimnetz`, `Unterwegs` und `VPN` bei mindestens zwei Modi mit Daten tabellarisch gegenüber und weist den realen VPN-Latenz-Overhead gegenüber dem Heimnetz aus.
+- **Normalbereich-Band & Ausreißer-Markierung im Verlaufs-Graph (`src/ui/ping_history_charts.py`):**
+  - Zeichnet den persönlichen `p10–p90`-Normalbereich dezent als Hintergrundband im Ping-Graphen, hebt Ausreißer-Buckets mit einem amberfarbenen Ring hervor und zeigt im Hover-Tooltip die Abweichung über dem Normalwert an.
+
 ## [1.7.1] - 2026-12-26
 ### Fixed
 - **Korrekte Beschriftung des UPnP-Gesamtzählers (`src/ui/online_counter_view.py`, `src/ui/widget.py`):**

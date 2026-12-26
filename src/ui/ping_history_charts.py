@@ -54,6 +54,9 @@ class PingHistoryGraphWidget(QWidget):
         self._show_lan: bool = True
         self._show_dns: bool = False
         self._compress_gaps: bool = False
+        self._normal_band: tuple[float, float] | None = None
+        self._anomaly_timestamps: frozenset[int] = frozenset()
+        self._baseline_median_ms: float | None = None
         self.setMinimumHeight(220)
         self.setMaximumHeight(320)
         self.setMouseTracking(True)
@@ -70,6 +73,9 @@ class PingHistoryGraphWidget(QWidget):
         show_lan: bool = True,
         show_dns: bool = False,
         compress_gaps: bool = False,
+        normal_band: tuple[float, float] | None = None,
+        anomaly_timestamps: frozenset[int] | None = None,
+        baseline_median_ms: float | None = None,
     ) -> None:
         self._buckets = list(buckets)
         self._overall_median_ms = overall_median_ms
@@ -77,6 +83,9 @@ class PingHistoryGraphWidget(QWidget):
         self._show_lan = show_lan
         self._show_dns = show_dns
         self._compress_gaps = bool(compress_gaps)
+        self._normal_band = normal_band
+        self._anomaly_timestamps = anomaly_timestamps if anomaly_timestamps is not None else frozenset()
+        self._baseline_median_ms = baseline_median_ms
         self._hover_idx = None
         self.update()
 
@@ -295,6 +304,18 @@ class PingHistoryGraphWidget(QWidget):
         ping_col = QColor(self.config.ping_color)
         jit_col = QColor(self.config.jitter_color)
 
+        # Optional baseline normal range band (p10-p90)
+        if self._normal_band is not None:
+            nb_low, nb_high = self._normal_band
+            if nb_high > nb_low:
+                y_nb_top = _y_ping(nb_high)
+                y_nb_bot = _y_ping(nb_low)
+                if y_nb_bot > y_nb_top:
+                    painter.fillRect(
+                        QRectF(ping_rect.left() + 1, y_nb_top, ping_rect.width() - 2, y_nb_bot - y_nb_top),
+                        QColor(56, 189, 248, 22),
+                    )
+
         # Draw segments broken on time gaps (> 2.2 * bucket_seconds) or 100% loss
         segments: list[list[PingHistoryBucket]] = []
         current_seg: list[PingHistoryBucket] = []
@@ -404,6 +425,17 @@ class PingHistoryGraphWidget(QWidget):
                 else:
                     painter.drawEllipse(QPointF(lx, ping_rect.bottom() - 4.0), 2.5, 2.5)
         painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Anomaly rings on median points significantly above personal baseline
+        if self._anomaly_timestamps:
+            anom_pen = QPen(QColor("#FFAB00"), 1.6)
+            painter.setPen(anom_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for b in self._buckets:
+                if b.bucket_ts in self._anomaly_timestamps and b.ping_median is not None:
+                    ax = _x_for(b.bucket_ts)
+                    ay = _y_ping(b.ping_median)
+                    painter.drawEllipse(QPointF(ax, ay), 3.5, 3.5)
 
         # 2. Jitter bars / area + p95 line
         jit_fill = QColor(jit_col)
@@ -520,6 +552,18 @@ class PingHistoryGraphWidget(QWidget):
                 tooltip_rows.append((QColor("#BB86FC"), f"{lan_lbl}: {_fmt_ms(hb.lan_ping_median)}"))
             if hb.dns_median is not None:
                 tooltip_rows.append((QColor("#00E676"), f"DNS-Latenz: {_fmt_ms(hb.dns_median)}"))
+            if (
+                hb.bucket_ts in self._anomaly_timestamps
+                and hb.ping_median is not None
+                and self._baseline_median_ms is not None
+            ):
+                delta = hb.ping_median - self._baseline_median_ms
+                tooltip_rows.append(
+                    (
+                        QColor("#FFAB00"),
+                        f"⚠ Ausreißer: +{delta:.1f} ms über Normalwert".replace(".", ","),
+                    )
+                )
             tooltip_rows.append(
                 (jit_col, f"Jitter: {_fmt_ms(hb.jitter_avg)} (p95 {_fmt_ms(hb.jitter_p95)})")
             )

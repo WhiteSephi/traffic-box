@@ -31,12 +31,14 @@ from src.api.ping_history import (
     PingHistorySummary,
     format_network_mode,
 )
+from src.api.ping_history_insights import compute_ping_insights
 from src.config import AppConfig
 from src.ui.ping_history_charts import (
     HourlyProfileWidget,
     PingHistoryGraphWidget,
     _fmt_ms,
 )
+from src.ui.ping_history_insights_view import PingHistoryInsightsWidget
 
 
 _EVENT_STYLE: dict[str, tuple[str, str]] = {
@@ -253,18 +255,25 @@ class PingHistoryTab(QWidget):
         self.btn_view_events.setCheckable(True)
         self.btn_view_events.setCursor(Qt.CursorShape.PointingHandCursor)
 
+        self.btn_view_analysis = QPushButton("Analyse")
+        self.btn_view_analysis.setCheckable(True)
+        self.btn_view_analysis.setCursor(Qt.CursorShape.PointingHandCursor)
+
         seg_btn_style = (
-            "QPushButton { padding: 4px 12px; min-width: 0px; font-size: 8.3pt; font-weight: 600; }"
+            "QPushButton { padding: 4px 9px; min-width: 0px; font-size: 8.2pt; font-weight: 600; }"
             "QPushButton:checked { background-color: #0E7490; border-color: #22D3EE; color: #FFFFFF; }"
         )
         self.btn_view_chart.setStyleSheet(seg_btn_style)
         self.btn_view_events.setStyleSheet(seg_btn_style)
+        self.btn_view_analysis.setStyleSheet(seg_btn_style)
 
         self._view_seg_group.addButton(self.btn_view_chart, 0)
         self._view_seg_group.addButton(self.btn_view_events, 1)
+        self._view_seg_group.addButton(self.btn_view_analysis, 2)
         self._view_seg_group.idClicked.connect(self._on_subview_changed)
         seg_row.addWidget(self.btn_view_chart)
         seg_row.addWidget(self.btn_view_events)
+        seg_row.addWidget(self.btn_view_analysis)
         seg_row.addStretch(1)
 
         self.cmb_network_mode = QComboBox()
@@ -450,6 +459,10 @@ class PingHistoryTab(QWidget):
 
         self.view_stack.addWidget(events_page)
 
+        # --- Subview 2: Analyse (Qualitäts-Score, Insights & Netz-Vergleich) ---
+        self.insights_widget = PingHistoryInsightsWidget(self)
+        self.view_stack.addWidget(self.insights_widget)
+
         self.lbl_footer_meta = QLabel("")
         self.lbl_footer_meta.setWordWrap(True)
         self.lbl_footer_meta.setMinimumWidth(0)
@@ -495,7 +508,10 @@ class PingHistoryTab(QWidget):
             self._refresh_timer.stop()
 
     def _on_subview_changed(self, idx: int) -> None:
-        self.view_stack.setCurrentIndex(1 if idx == 1 else 0)
+        if 0 <= idx < self.view_stack.count():
+            self.view_stack.setCurrentIndex(idx)
+        else:
+            self.view_stack.setCurrentIndex(0)
         self.refresh_data()
 
     def _on_range_clicked(self, idx: int) -> None:
@@ -641,16 +657,6 @@ class PingHistoryTab(QWidget):
         self._kpi_loss_val.setText(f"{summary.loss_pct:.2f} %".replace(".", ","))
         self._kpi_loss_sub.setText(f"{summary.total_losses} / {summary.total_samples} Pings")
 
-        self.graph_widget.set_data(
-            buckets,
-            summary.median_ping_ms,
-            self._selected_hours,
-            show_lan=self.chk_show_lan.isChecked(),
-            show_dns=self.chk_show_dns.isChecked(),
-            compress_gaps=self.chk_compress_gaps.isChecked(),
-        )
-        self.hourly_widget.set_entries(hourly)
-
         # Refresh Chronicle subview
         events, ev_summary = self.store.query_health_events(
             self._selected_hours,
@@ -664,6 +670,44 @@ class PingHistoryTab(QWidget):
         self._ev_down_val.setText(_fmt_duration(ev_summary.total_downtime_sec))
         self._ev_down_sub.setText("gesamt")
         self._render_events_list(events)
+
+        # Refresh Analysis subview & graph baseline/anomaly overlays
+        if network_mode is None:
+            all_mode_buckets = buckets
+        else:
+            all_mode_buckets, _ = self.store.query_range(
+                self._selected_hours,
+                endpoint=endpoint,
+                network_mode=None,
+                idle_only=idle_only,
+            )
+        report = compute_ping_insights(
+            buckets,
+            summary,
+            hourly,
+            ev_summary,
+            all_mode_buckets=all_mode_buckets,
+        )
+        normal_band = (
+            (report.baseline.p10_ms, report.baseline.p90_ms)
+            if report.has_enough_data
+            and report.baseline.p10_ms is not None
+            and report.baseline.p90_ms is not None
+            else None
+        )
+        self.graph_widget.set_data(
+            buckets,
+            summary.median_ping_ms,
+            self._selected_hours,
+            show_lan=self.chk_show_lan.isChecked(),
+            show_dns=self.chk_show_dns.isChecked(),
+            compress_gaps=self.chk_compress_gaps.isChecked(),
+            normal_band=normal_band,
+            anomaly_timestamps=report.anomaly_timestamps if report.has_enough_data else frozenset(),
+            baseline_median_ms=report.baseline.median_ms if report.has_enough_data else None,
+        )
+        self.hourly_widget.set_entries(hourly)
+        self.insights_widget.set_report(report)
 
         size_str = _fmt_size(self.store.db_size_bytes())
         ret = self.config.ping_history_retention_days
