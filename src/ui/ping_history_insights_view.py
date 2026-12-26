@@ -346,6 +346,7 @@ class PingHistoryInsightsWidget(QWidget):
         for c, title in enumerate(headers):
             lbl = QLabel(title)
             lbl.setMinimumWidth(0)
+            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             lbl.setStyleSheet("color: #94A3B8; font-size: 7.6pt; font-weight: bold; border: none;")
             lbl.setAlignment(Qt.AlignmentFlag.AlignLeft if c == 0 else Qt.AlignmentFlag.AlignRight)
             self._cmp_grid.addWidget(lbl, 0, c)
@@ -361,6 +362,7 @@ class PingHistoryInsightsWidget(QWidget):
             for c, val in enumerate(vals):
                 lbl = QLabel(val)
                 lbl.setMinimumWidth(0)
+                lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                 lbl.setStyleSheet(
                     "color: #F8FAFC; font-size: 7.9pt; font-weight: 600; border: none;"
                     if c == 0

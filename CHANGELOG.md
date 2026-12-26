@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.8.4] - 2026-12-26
+### Fixed
+- **Windows-Mindestbreite der Netzwerk-Vergleichstabelle (`src/ui/ping_history_insights_view.py`):**
+  - Setzt `QSizePolicy.Policy.Ignored` auf die Zellen-Labels in `_cmp_grid`, damit die 5-spaltige Tabelle unter Windows `minimumSizeHint()` nicht mehr über 460 px hinaus aufzieht.
+
 ## [1.8.3] - 2026-12-26
 ### Fixed
 - **Windows-Mindestbreite für Netzwerk-Filter & Analyse-Überschriften (`src/ui/ping_history_view.py`, `src/ui/ping_history_insights_view.py`):**
