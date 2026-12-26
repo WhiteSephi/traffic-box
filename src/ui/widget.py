@@ -1490,7 +1490,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
 
         if sample.total_bytes_received > 0 or sample.total_bytes_sent > 0:
             lines.append(
-                f"Seit Verbindung: ↓ {format_bytes(sample.total_bytes_received)} • ↑ {format_bytes(sample.total_bytes_sent)}"
+                f"Seit Router-Start: ↓ {format_bytes(sample.total_bytes_received)} • ↑ {format_bytes(sample.total_bytes_sent)}"
             )
 
         if sample.error_message:

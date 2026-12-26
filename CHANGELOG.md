@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.7.1] - 2026-12-26
+### Fixed
+- **Korrekte Beschriftung des UPnP-Gesamtzählers (`src/ui/online_counter_view.py`, `src/ui/widget.py`):**
+  - Benennt den kumulativen 64-Bit-UPnP-Zähler (`NewX_AVM_DE_TotalBytesReceived64` / `NewX_AVM_DE_TotalBytesSent64`) in der Zähler-Ansicht und im Router-Tooltip von „Seit Verbindung“ auf **„Seit Router-Start“** um und entfernt dort die davon unabhängige WAN-Verbindungsdauer (`NewUptime`), da der Zähler bei einer normalen Neuverbindung nicht zurückgesetzt wird.
+
 ## [1.7.0] - 2026-12-26
 ### Added
 - **VPN-Header-Umschalter `🔒 VPN | Lokal` (Segmented Switch, Stil A) (`src/ui/widget.py`, `src/api/models.py`, `src/api/worker.py`):**

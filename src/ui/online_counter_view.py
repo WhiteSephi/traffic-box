@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from src.api.models import OnlineCounterStats, TrafficSample
 from src.config import AppConfig
-from src.ui.formatters import format_bytes, format_uptime
+from src.ui.formatters import format_bytes
 from src.ui.icons import create_arrow_pixmap
 
 
@@ -302,11 +302,6 @@ class OnlineCounterView(QWidget):
             upnp_rx = sample.total_bytes_received
             upnp_tx = sample.total_bytes_sent
             upnp_tot = upnp_rx + upnp_tx
-            uptime_label = (
-                f"Seit Verbindung ({format_uptime(sample.uptime_seconds)})"
-                if sample.uptime_seconds > 0
-                else "Seit Router-Start"
-            )
             fallback_rows = [
                 (
                     "Seit Widget-Start",
@@ -317,7 +312,7 @@ class OnlineCounterView(QWidget):
                     sess_tx,
                 ),
                 (
-                    uptime_label,
+                    "Seit Router-Start",
                     format_bytes(upnp_tot),
                     format_bytes(upnp_rx),
                     format_bytes(upnp_tx),
