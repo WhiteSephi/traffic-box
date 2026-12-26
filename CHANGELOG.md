@@ -4,6 +4,11 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.8.3] - 2026-12-26
+### Fixed
+- **Windows-Mindestbreite für Netzwerk-Filter & Analyse-Überschriften (`src/ui/ping_history_view.py`, `src/ui/ping_history_insights_view.py`):**
+  - Begrenzt die Mindestbreite der `cmb_network_mode`-ComboBox (`AdjustToMinimumContentsLengthWithIcon`, `minimumContentsLength=10`) sowie der Überschriften im Analyse-Tab, damit `PingHistoryTab` auch unter Windows sicher unter 460 px bleibt.
+
 ## [1.8.2] - 2026-12-26
 ### Fixed
 - **Windows-Mindestbreite im Analyse-Tab (`src/ui/ping_history_insights_view.py`):**

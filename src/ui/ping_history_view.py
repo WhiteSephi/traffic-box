@@ -280,6 +280,11 @@ class PingHistoryTab(QWidget):
         seg_row.addStretch(1)
 
         self.cmb_network_mode = QComboBox()
+        self.cmb_network_mode.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.cmb_network_mode.setMinimumContentsLength(10)
+        self.cmb_network_mode.setMinimumWidth(0)
         self.cmb_network_mode.setToolTip(
             "Nach Netzwerk-Kontext filtern (Heimnetz, Unterwegs / Homespot, VPN / Tunnel)."
         )

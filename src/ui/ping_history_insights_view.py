@@ -107,6 +107,9 @@ class PingHistoryInsightsWidget(QWidget):
         meta_col = QVBoxLayout()
         meta_col.setSpacing(2)
         self.lbl_score_title = QLabel("Leitungs-Score: – / 100")
+        self.lbl_score_title.setMinimumWidth(0)
+        self.lbl_score_title.setWordWrap(True)
+        self.lbl_score_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_score_title.setStyleSheet("color: #F8FAFC; font-size: 10.5pt; font-weight: bold; border: none;")
         self.lbl_verdict = QLabel("")
         self.lbl_verdict.setWordWrap(True)
@@ -131,6 +134,8 @@ class PingHistoryInsightsWidget(QWidget):
 
         # Insights section
         self._lbl_insights_hdr = QLabel("Auffälligkeiten & Insights")
+        self._lbl_insights_hdr.setMinimumWidth(0)
+        self._lbl_insights_hdr.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._lbl_insights_hdr.setStyleSheet("color: #94A3B8; font-size: 8.2pt; font-weight: bold;")
         self._root.addWidget(self._lbl_insights_hdr)
 
@@ -143,6 +148,8 @@ class PingHistoryInsightsWidget(QWidget):
 
         # Anomaly windows section
         self._lbl_anom_hdr = QLabel("Top-Ausreißer-Phasen")
+        self._lbl_anom_hdr.setMinimumWidth(0)
+        self._lbl_anom_hdr.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._lbl_anom_hdr.setStyleSheet("color: #94A3B8; font-size: 8.2pt; font-weight: bold;")
         self._root.addWidget(self._lbl_anom_hdr)
 
@@ -155,6 +162,8 @@ class PingHistoryInsightsWidget(QWidget):
 
         # Network comparison section
         self._lbl_cmp_hdr = QLabel("Netzwerk-Vergleich")
+        self._lbl_cmp_hdr.setMinimumWidth(0)
+        self._lbl_cmp_hdr.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._lbl_cmp_hdr.setStyleSheet("color: #94A3B8; font-size: 8.2pt; font-weight: bold;")
         self._root.addWidget(self._lbl_cmp_hdr)
 
