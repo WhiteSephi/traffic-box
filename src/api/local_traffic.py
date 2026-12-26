@@ -6,8 +6,35 @@ network adapter(s) using only the Python standard library.
 
 from __future__ import annotations
 
+from pathlib import Path
 import sys
 import time
+
+_LINUX_VPN_PREFIXES: tuple[str, ...] = (
+    "wg",
+    "tun",
+    "tap",
+    "tailscale",
+    "zt",
+    "nordlynx",
+    "mullvad",
+    "proton",
+    "utun",
+)
+_WINDOWS_VPN_KEYWORDS: tuple[str, ...] = (
+    "wireguard",
+    "wintun",
+    "openvpn",
+    "tailscale",
+    "zerotier",
+    "nordlynx",
+    "mullvad",
+    "proton",
+    "tap-windows",
+    "vpn",
+)
+_LINUX_ARPHRD_NONE: int = 65534
+_WINDOWS_TUNNEL_IF_TYPES: tuple[int, ...] = (53, 131)  # IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL
 
 if sys.platform == "win32":
     import ctypes
@@ -81,32 +108,85 @@ def _read_windows_adapter_bytes() -> tuple[int, int, bool]:
         try:
             table = p_table.contents
             row_array = ctypes.cast(ctypes.byref(table.Table), ctypes.POINTER(_MIB_IF_ROW2))
-            total_in = 0
-            total_out = 0
-            found_active = False
+            phys_in = 0
+            phys_out = 0
+            phys_found = False
+            tunnel_in = 0
+            tunnel_out = 0
+            tunnel_found = False
 
             for i in range(table.NumEntries):
                 row = row_array[i]
                 # OperStatus == 1 is IfOperStatusUp; Type 24 is IF_TYPE_SOFTWARE_LOOPBACK
                 if row.OperStatus == 1 and row.Type != 24:
-                    total_in += row.InOctets
-                    total_out += row.OutOctets
-                    found_active = True
+                    desc = f"{row.Alias} {row.Description}".lower()
+                    is_tunnel = (row.Type in _WINDOWS_TUNNEL_IF_TYPES) or any(
+                        kw in desc for kw in _WINDOWS_VPN_KEYWORDS
+                    )
+                    if is_tunnel:
+                        tunnel_in += row.InOctets
+                        tunnel_out += row.OutOctets
+                        tunnel_found = True
+                    else:
+                        phys_in += row.InOctets
+                        phys_out += row.OutOctets
+                        phys_found = True
 
-            return total_in, total_out, found_active
+            if phys_found:
+                return phys_in, phys_out, True
+            return tunnel_in, tunnel_out, tunnel_found
         finally:
             iphlpapi.FreeMibTable(p_table)
     except Exception:
         return 0, 0, False
 
 
-def _read_linux_adapter_bytes() -> tuple[int, int, bool]:
-    """Read cumulative received/transmitted bytes from /proc/net/dev on Linux."""
+def _is_linux_tunnel_iface(iface: str, sys_net_dir: Path | None = None) -> bool:
+    """Return True if a Linux network interface is a VPN/WireGuard/TUN tunnel."""
+    lower_name = iface.lower()
+    if any(lower_name.startswith(prefix) for prefix in _LINUX_VPN_PREFIXES):
+        return True
+
+    net_root = sys_net_dir or Path("/sys/class/net")
+    iface_dir = net_root / iface
+    if not iface_dir.exists():
+        return False
+
     try:
-        total_in = 0
-        total_out = 0
-        found_active = False
-        with open("/proc/net/dev", "r", encoding="utf-8") as f:
+        uevent = (iface_dir / "uevent").read_text(encoding="utf-8", errors="ignore").lower()
+        if "devtype=wireguard" in uevent:
+            return True
+    except OSError:
+        pass
+
+    try:
+        arp_type = int((iface_dir / "type").read_text(encoding="utf-8").strip())
+        if arp_type == _LINUX_ARPHRD_NONE and not lower_name.startswith("wwan"):
+            return True
+    except (OSError, ValueError):
+        pass
+
+    return False
+
+
+def _read_linux_adapter_bytes(
+    proc_dev_path: Path | None = None,
+    sys_net_dir: Path | None = None,
+) -> tuple[int, int, bool]:
+    """Read cumulative received/transmitted bytes from /proc/net/dev on Linux.
+
+    Avoids double-counting VPN/tunnel traffic by summing only physical interfaces
+    whenever at least one physical interface is present.
+    """
+    dev_file = proc_dev_path or Path("/proc/net/dev")
+    try:
+        phys_in = 0
+        phys_out = 0
+        phys_found = False
+        tunnel_in = 0
+        tunnel_out = 0
+        tunnel_found = False
+        with open(dev_file, "r", encoding="utf-8") as f:
             for line in f:
                 if ":" not in line:
                     continue
@@ -119,10 +199,17 @@ def _read_linux_adapter_bytes() -> tuple[int, int, bool]:
                 if len(fields) >= 9:
                     rx_bytes = int(fields[0])
                     tx_bytes = int(fields[8])
-                    total_in += rx_bytes
-                    total_out += tx_bytes
-                    found_active = True
-        return total_in, total_out, found_active
+                    if _is_linux_tunnel_iface(iface, sys_net_dir=sys_net_dir):
+                        tunnel_in += rx_bytes
+                        tunnel_out += tx_bytes
+                        tunnel_found = True
+                    else:
+                        phys_in += rx_bytes
+                        phys_out += tx_bytes
+                        phys_found = True
+        if phys_found:
+            return phys_in, phys_out, True
+        return tunnel_in, tunnel_out, tunnel_found
     except Exception:
         return 0, 0, False
 

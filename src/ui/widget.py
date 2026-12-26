@@ -75,6 +75,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
     request_reset_session = Signal()
     request_reload_credentials = Signal()
     request_health_probe = Signal()
+    request_set_vpn_source = Signal(str)
 
     def __init__(self, config: AppConfig) -> None:
         super().__init__()
@@ -100,6 +101,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self._last_drag_pos: QPoint | None = None
         self._last_icon_led_color: str = ""
         self._on_fallback_screen: bool = False
+        self._vpn_source_mode: str = "vpn"
 
         self._save_pos_timer = QTimer(self)
         self._save_pos_timer.setSingleShot(True)
@@ -142,6 +144,31 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         title_font = QFont("Segoe UI", 10, QFont.Weight.Bold)
         self.lbl_title.setFont(title_font)
 
+        # VPN source segmented switch (Style A: [🔒 VPN | Lokal]) – shown only during VPN + home box
+        self.vpn_switch_frame = QFrame(self)
+        vpn_switch_layout = QHBoxLayout(self.vpn_switch_frame)
+        vpn_switch_layout.setContentsMargins(2, 1, 2, 1)
+        vpn_switch_layout.setSpacing(2)
+
+        self.btn_src_vpn = QPushButton("🔒 VPN")
+        self.btn_src_vpn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_src_vpn.setToolTip("Datenquelle: Heim-FRITZ!Box über VPN-Tunnel")
+        self.btn_src_vpn.clicked.connect(lambda: self._set_vpn_source_mode("vpn"))
+
+        self.btn_src_local = QPushButton("Lokal")
+        self.btn_src_local.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_src_local.setToolTip("Datenquelle: Lokale FRITZ!Box am Standort oder PC-Adapter")
+        self.btn_src_local.clicked.connect(lambda: self._set_vpn_source_mode("local"))
+
+        vpn_switch_layout.addWidget(self.btn_src_vpn)
+        vpn_switch_layout.addWidget(self.btn_src_local)
+        self.vpn_switch_frame.setVisible(False)
+
+        # Compact badge when VPN is active without a reachable home FRITZ!Box
+        self.lbl_vpn_only_badge = QLabel("🔒 VPN")
+        self.lbl_vpn_only_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_vpn_only_badge.setVisible(False)
+
         self.btn_view_graph = QPushButton(" Graph")
         self.btn_view_graph.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_view_graph.setFixedHeight(20)
@@ -160,6 +187,8 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
 
         header_row.addWidget(self.lbl_icon)
         header_row.addWidget(self.lbl_title)
+        header_row.addWidget(self.vpn_switch_frame)
+        header_row.addWidget(self.lbl_vpn_only_badge)
         header_row.addStretch(1)
         header_row.addWidget(self.btn_view_graph)
         header_row.addWidget(self.btn_view_counters)
@@ -331,6 +360,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self.request_reset_session.connect(self._worker.reset_session)
         self.request_reload_credentials.connect(self._worker.reload_credentials)
         self.request_health_probe.connect(self._worker.trigger_health_probe)
+        self.request_set_vpn_source.connect(self._worker.set_vpn_source_mode)
         self._worker.sample_ready.connect(self._on_sample_received)
         self._worker.poll_finished.connect(self._on_poll_finished)
 
@@ -885,6 +915,107 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
         self.btn_view_graph.setStyleSheet(active_css if graph_active else inactive_css)
         self.btn_view_counters.setStyleSheet(active_css if counters_active else inactive_css)
         self.btn_settings.setStyleSheet(settings_css)
+        self._style_vpn_header_controls()
+
+    def _set_vpn_source_mode(self, mode: str) -> None:
+        """Switch active display source while VPN is connected ('vpn' or 'local')."""
+        target = "local" if mode == "local" else "vpn"
+        self._vpn_source_mode = target
+        self.graph_widget.set_active_channel(target)
+        self._style_vpn_header_controls()
+        self.request_set_vpn_source.emit(target)
+        if self._polling_started and not self._poll_in_flight and not self._is_quitting:
+            self._poll_in_flight = True
+            self._poll_started_mono = time.monotonic()
+            self.request_poll.emit()
+
+    def _style_vpn_header_controls(self) -> None:
+        """Apply HiDPI- and theme-aware styling to the Style-A VPN segmented switch and badge."""
+        if not hasattr(self, "vpn_switch_frame"):
+            return
+        base_scale = self.config.ui_scale
+        bg_col = QColor(self.config.background_color)
+        bg_lum = (
+            0.299 * bg_col.red() + 0.587 * bg_col.green() + 0.114 * bg_col.blue()
+            if bg_col.isValid()
+            else 30.0
+        )
+        is_light = bg_lum > 140.0
+
+        btn_h = max(20, int(round(22.0 * base_scale)))
+        font_px = max(10, int(round(11.0 * base_scale)))
+        pad_h = max(6, int(round(8.0 * base_scale)))
+        outer_r = max(10, int(round(12.0 * base_scale)))
+        inner_r = max(8, int(round(10.0 * base_scale)))
+
+        frame_bg = "rgba(15, 23, 42, 0.10)" if is_light else "rgba(23, 27, 34, 0.90)"
+        frame_border = "rgba(99, 102, 241, 0.65)" if is_light else "rgba(129, 140, 248, 0.60)"
+        inactive_txt = "#334155" if is_light else "#94A3B8"
+        hover_bg = "rgba(15, 23, 42, 0.08)" if is_light else "rgba(255, 255, 255, 0.08)"
+        hover_txt = "#0F172A" if is_light else "#F1F5F9"
+
+        self.vpn_switch_frame.setStyleSheet(
+            f"QFrame {{ background-color: {frame_bg}; border: 1px solid {frame_border}; "
+            f"border-radius: {outer_r}px; }}"
+        )
+        is_local = self._vpn_source_mode == "local"
+        active_vpn_css = (
+            f"QPushButton {{ background-color: #6366F1; color: #FFFFFF; border: none; "
+            f"border-radius: {inner_r}px; padding: 0px {pad_h}px; font-size: {font_px}px; font-weight: bold; }}"
+        )
+        active_local_css = (
+            f"QPushButton {{ background-color: #0284C7; color: #FFFFFF; border: none; "
+            f"border-radius: {inner_r}px; padding: 0px {pad_h}px; font-size: {font_px}px; font-weight: bold; }}"
+        )
+        inactive_css = (
+            f"QPushButton {{ background-color: transparent; color: {inactive_txt}; border: none; "
+            f"border-radius: {inner_r}px; padding: 0px {pad_h}px; font-size: {font_px}px; font-weight: 600; }} "
+            f"QPushButton:hover {{ background-color: {hover_bg}; color: {hover_txt}; }}"
+        )
+
+        self.btn_src_vpn.setFixedHeight(btn_h)
+        self.btn_src_local.setFixedHeight(btn_h)
+        self.btn_src_vpn.setStyleSheet(inactive_css if is_local else active_vpn_css)
+        self.btn_src_local.setStyleSheet(active_local_css if is_local else inactive_css)
+
+        badge_bg = "rgba(99, 102, 241, 0.16)" if is_light else "rgba(99, 102, 241, 0.26)"
+        badge_txt = "#3730A3" if is_light else "#C7D2FE"
+        badge_border = "rgba(99, 102, 241, 0.55)" if is_light else "rgba(129, 140, 248, 0.70)"
+        self.lbl_vpn_only_badge.setFixedHeight(btn_h + 2)
+        self.lbl_vpn_only_badge.setStyleSheet(
+            f"QLabel {{ background-color: {badge_bg}; color: {badge_txt}; border: 1px solid {badge_border}; "
+            f"border-radius: {outer_r}px; padding: 0px {pad_h}px; font-size: {font_px}px; font-weight: bold; }}"
+        )
+
+    def _update_vpn_header_controls(self, sample: TrafficSample) -> None:
+        """Show/hide the VPN segmented switch or badge based on live VPN and home-box reachability."""
+        if sample.vpn_active and sample.vpn_home_box_reachable:
+            self._vpn_source_mode = "local" if sample.vpn_source_mode == "local" else "vpn"
+            self.graph_widget.set_active_channel(self._vpn_source_mode)
+            self.vpn_switch_frame.setVisible(True)
+            self.lbl_vpn_only_badge.setVisible(False)
+            if sample.vpn_source_mode == "local":
+                if sample.local_source_kind == "foreign_box":
+                    gw_label = sample.local_gateway_ip or "Gateway"
+                    self.btn_src_local.setToolTip(f"Lokal: Fremde FRITZ!Box ({gw_label})")
+                else:
+                    self.btn_src_local.setToolTip("Lokal: PC-Adapter (Dyn.-Skala)")
+            else:
+                self.btn_src_local.setToolTip("Datenquelle: Lokale FRITZ!Box am Standort oder PC-Adapter")
+            self._style_vpn_header_controls()
+        elif sample.vpn_active:
+            self._vpn_source_mode = "local"
+            self.vpn_switch_frame.setVisible(False)
+            self.lbl_vpn_only_badge.setVisible(True)
+            self.lbl_vpn_only_badge.setToolTip(
+                "VPN aktiv – Heim-FRITZ!Box nicht erreichbar, zeige lokalen Adapter-Traffic"
+            )
+            self._style_vpn_header_controls()
+        else:
+            self._vpn_source_mode = "vpn"
+            self.graph_widget.set_active_channel("vpn")
+            self.vpn_switch_frame.setVisible(False)
+            self.lbl_vpn_only_badge.setVisible(False)
 
     def _switch_active_view(self, view_name: str) -> None:
         """Switch between 'graph' and 'counters' view inside the widget."""
@@ -969,6 +1100,7 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
     def _on_sample_received(self, sample: TrafficSample) -> None:
         """Update labels, utilization bars, graph, and tooltips with a fresh TrafficSample."""
         self._last_sample = sample
+        self._update_vpn_header_controls(sample)
         hdr_icon_sz = max(14, int(round(18.0 * self.config.ui_scale)))
         led_col = self._effective_status_led_color(sample)
         router_icon = create_router_icon(sample.is_connected, status_color=led_col)
@@ -992,6 +1124,16 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
             is_local_fallback=sample.is_local_fallback,
             ping_lost=sample.ping_lost,
         )
+        if sample.has_alt_sample:
+            alt_channel = "vpn" if sample.vpn_source_mode == "local" else "local"
+            self.graph_widget.push_background_channel_sample(
+                alt_channel,
+                sample.alt_download_bps,
+                sample.alt_upload_bps,
+                sample.alt_max_download_bps,
+                sample.alt_max_upload_bps,
+                is_local_fallback=sample.alt_is_local_fallback,
+            )
 
         # Rolling peak across the visible graph window (auto-resets as spikes scroll out)
         self._peak_down_bps = self.graph_widget.current_peak_down_bps
@@ -1072,7 +1214,9 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
             st = sample.health.status
             txt_col, bg_col, border_col, _ = self._get_status_palette(st, sample.is_connected)
             if st == HealthStatus.STABLE:
-                if sample.network_mode == "vpn":
+                if sample.vpn_active and sample.vpn_source_mode == "local":
+                    label = "✓ Lokal (Box)" if sample.local_source_kind == "foreign_box" else "✓ Lokal (VPN)"
+                elif sample.network_mode == "vpn":
                     label = "✓ VPN"
                 elif sample.network_mode == "remote" or sample.is_foreign_box:
                     if sample.is_metered:
@@ -1330,6 +1474,16 @@ class TrafficBox(TrafficBoxWindowMixin, QWidget):
                 ),
                 f"Seit Widget-Start: ↓ {format_bytes(sample.session_bytes_received)} • ↑ {format_bytes(sample.session_bytes_sent)}",
             ]
+
+        if sample.vpn_active:
+            if sample.vpn_source_mode == "local":
+                if sample.local_source_kind == "foreign_box":
+                    gw_lbl = html.escape(sample.local_gateway_ip or "Gateway")
+                    lines.insert(1, f"Quelle: <b>Lokale FRITZ!Box ({gw_lbl})</b>")
+                else:
+                    lines.insert(1, "Quelle: <b>Lokaler PC-Adapter (Dyn.-Skala, VPN aktiv)</b>")
+            else:
+                lines.insert(1, "Quelle: <b>Heim-FRITZ!Box via VPN</b>")
 
         if sample.is_foreign_box:
             lines.append("<span style='color:#00E5FF;'>ℹ Fremde FRITZ!Box – Login zum Schutz vor Sperrung pausiert</span>")

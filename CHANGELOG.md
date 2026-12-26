@@ -4,6 +4,17 @@ Alle relevanten Änderungen an diesem Projekt werden in dieser Datei dokumentier
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.7.0] - 2026-12-26
+### Added
+- **VPN-Header-Umschalter `🔒 VPN | Lokal` (Segmented Switch, Stil A) (`src/ui/widget.py`, `src/api/models.py`, `src/api/worker.py`):**
+  - Zeigt bei aktivem VPN mit erreichbarer Heim-FRITZ!Box automatisch einen kompakten, HiDPI- und theme-fähigen Umschalter `🔒 VPN | Lokal` direkt neben dem Titel im Header an (bleibt ohne VPN ausgeblendet).
+  - Ist ein VPN aktiv, ohne dass die Heim-FRITZ!Box erreichbar ist, erscheint ein kompaktes, nicht-umschaltbares `🔒 VPN`-Badge im Header.
+  - **Zweistufiger Lokal-Modus (`src/api/worker.py`, `src/api/upnp_client.py`):** Bei Auswahl von `Lokal` prüft TrafficBox zunächst rein lesend (ohne Passwort-Login, mit Foreign-Box-Schutz) das physische Standard-Gateway auf eine lokale FRITZ!Box und fällt andernfalls nahtlos auf den lokalen PC-Netzwerkadapter mit dynamisch geschätzter Leitungskapazität zurück (`Dyn.-Skala`).
+  - **Parallele 60s-Graph-Ringpuffer (`src/ui/graph_canvas.py`):** Hält die Zeitreihen für `VPN` und `Lokal` parallel im Hintergrund warm, sodass beim Umschalten sofort eine Kurve sichtbar ist; beim Trennen des VPN wird automatisch auf `vpn` zurückgesetzt.
+
+### Fixed
+- **Keine Doppelzählung bei aktivem VPN im lokalen Adapter-Monitor (`src/api/local_traffic.py`):** Trennt unter Linux und Windows physische Schnittstellen von VPN-/Tunnel-Interfaces und summiert nur noch die physischen Adapter, sobald mindestens einer aktiv ist.
+
 ## [1.6.4] - 2026-12-19
 ### Added
 - **Monitor-Gedächtnis & Live-Monitor-Wechsel (`src/ui/screen_placement.py`, `src/config.py`, `src/ui/widget.py`, `src/ui/widget_window.py`):**

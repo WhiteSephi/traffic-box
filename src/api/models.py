@@ -122,4 +122,15 @@ class TrafficSample:
     ping_lost: bool = False
     network_mode: str = "unknown"
     is_metered: bool = False
+    vpn_active: bool = False
+    vpn_home_box_reachable: bool = False
+    vpn_source_mode: str = "vpn"
+    local_source_kind: str = ""
+    local_gateway_ip: str = ""
+    alt_download_bps: float = 0.0
+    alt_upload_bps: float = 0.0
+    alt_max_download_bps: float = 0.0
+    alt_max_upload_bps: float = 0.0
+    alt_is_local_fallback: bool = True
+    has_alt_sample: bool = False
     health: InternetHealthSnapshot = field(default_factory=InternetHealthSnapshot)

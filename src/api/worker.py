@@ -15,12 +15,13 @@ from src.api.models import OnlineCounterStats, TrafficSample
 from src.api.net_health import NetworkHealthMonitor, set_shutting_down
 from src.api.network_context import (
     NETWORK_MODE_LOCAL,
+    NETWORK_MODE_VPN,
     classify_network_mode,
     has_active_vpn_interface,
     is_metered_connection,
 )
 from src.api.ping_history import PingHistoryStore
-from src.api.upnp_client import FritzUpnpClient
+from src.api.upnp_client import FritzUpnpClient, detect_physical_default_gateway
 from src.config import AppConfig, get_config_dir
 
 logger = logging.getLogger("trafficbox.worker")
@@ -74,6 +75,14 @@ class PollingWorker(QObject):
         self._box_unreachable: bool = False
         self._vpn_active: bool = False
         self._last_vpn_check_ts: float = -999.0
+        self._vpn_source_mode: str = "vpn"
+        self.local_upnp = FritzUpnpClient(
+            host="",
+            port=self.config.upnp_port,
+            timeout=1.2,
+        )
+        self._local_gw_unreachable_ip: str = ""
+        self._last_local_gw_probe_ts: float = -999.0
         self._metered_active: bool = False
         self._last_metered_check_ts: float = -999.0
         self._last_metered_mode: str = ""
@@ -96,6 +105,51 @@ class PollingWorker(QObject):
             self._vpn_active = has_active_vpn_interface()
             self._last_vpn_check_ts = now_mono
         return self._vpn_active
+
+    def _detect_local_gateway(self) -> str:
+        """Return the physical (non-VPN) default gateway IPv4 address."""
+        return detect_physical_default_gateway()
+
+    @Slot(str)
+    def set_vpn_source_mode(self, mode: str) -> None:
+        """Switch the displayed source while VPN is active ('vpn' or 'local')."""
+        self._vpn_source_mode = "local" if mode == "local" else "vpn"
+
+    def _fetch_local_site_sample(self, now: float, home_host: str) -> TrafficSample:
+        """Fetch local site traffic: Stage 1 foreign FRITZ!Box via UPnP, Stage 2 PC adapter."""
+        gw_ip = self._detect_local_gateway()
+        home_clean = (home_host or "").strip()
+        if gw_ip and gw_ip != home_clean:
+            in_cooldown = (
+                self._local_gw_unreachable_ip == gw_ip
+                and (now - self._last_local_gw_probe_ts) < self.UPNP_RETRY_COOLDOWN_SEC
+            )
+            if not in_cooldown:
+                self.local_upnp.update_target(gw_ip, self.config.upnp_port)
+                local_box = self.local_upnp.fetch_sample()
+                if local_box.box_reachable:
+                    self._local_gw_unreachable_ip = ""
+                    local_box.is_foreign_box = True
+                    local_box.is_local_fallback = False
+                    local_box.local_source_kind = "foreign_box"
+                    local_box.local_gateway_ip = gw_ip
+                    return local_box
+                self._local_gw_unreachable_ip = gw_ip
+                self._last_local_gw_probe_ts = now
+
+        pc_down, pc_up, pc_ok = self.local_traffic.fetch_rates_bps()
+        return TrafficSample(
+            box_reachable=False,
+            is_local_fallback=True,
+            is_connected=pc_ok,
+            download_bps=pc_down if pc_ok else 0.0,
+            upload_bps=pc_up if pc_ok else 0.0,
+            session_bytes_received=self.local_traffic.session_bytes_received,
+            session_bytes_sent=self.local_traffic.session_bytes_sent,
+            connection_status="Lokal (PC)" if pc_ok else "Nicht erreichbar",
+            local_source_kind="pc_adapter",
+            local_gateway_ip=gw_ip,
+        )
 
     def _is_metered_connection(self, now_mono: float, network_mode: str) -> bool:
         """Check OS metered/hotspot flag at most once every 30s or on network-mode switch."""
@@ -332,6 +386,10 @@ class PollingWorker(QObject):
                 return
 
             # Fallback to local network adapter traffic when no Fritz!Box is reachable
+            pc_overlay_polled = False
+            pc_overlay_down = 0.0
+            pc_overlay_up = 0.0
+            pc_overlay_ok = False
             if (
                 not sample.box_reachable
                 and self.config.enable_local_fallback
@@ -340,6 +398,7 @@ class PollingWorker(QObject):
                 t0 = time.monotonic()
                 pc_down, pc_up, pc_ok = self.local_traffic.fetch_rates_bps()
                 dur_local = time.monotonic() - t0
+                pc_overlay_polled = True
                 if pc_ok:
                     sample.is_local_fallback = True
                     sample.is_connected = True
@@ -357,6 +416,10 @@ class PollingWorker(QObject):
                 t0 = time.monotonic()
                 pc_down, pc_up, pc_ok = self.local_traffic.fetch_rates_bps()
                 dur_local = time.monotonic() - t0
+                pc_overlay_polled = True
+                pc_overlay_down = pc_down
+                pc_overlay_up = pc_up
+                pc_overlay_ok = pc_ok
                 if pc_ok:
                     sample.local_pc_active = True
                     # Detect LAN/NAS spikes (where local traffic significantly exceeds Fritz!Box WAN throughput)
@@ -368,8 +431,63 @@ class PollingWorker(QObject):
                     sample.local_pc_download_bps = min(sample.download_bps, pc_down)
                     sample.local_pc_upload_bps = min(sample.upload_bps, pc_up)
 
-            line_util = self._compute_line_utilization(sample)
             vpn_active = self._is_vpn_active(now)
+            if not vpn_active:
+                self._vpn_source_mode = "vpn"
+                sample.vpn_active = False
+                sample.vpn_home_box_reachable = False
+                sample.vpn_source_mode = "vpn"
+            else:
+                home_reachable = sample.box_reachable and not is_foreign
+                if self._vpn_source_mode == "local" and home_reachable:
+                    home_down = sample.download_bps
+                    home_up = sample.upload_bps
+                    home_max_down = sample.max_download_bps
+                    home_max_up = sample.max_upload_bps
+
+                    t0 = time.monotonic()
+                    local_sample = self._fetch_local_site_sample(now, self.upnp.host)
+                    dur_local += time.monotonic() - t0
+
+                    local_sample.ping_ms = ping_val
+                    local_sample.jitter_ms = jitter_val
+                    local_sample.ping_lost = sample.ping_lost
+                    local_sample.active_dns_ip = dns_ip
+                    local_sample.dns_ms = dns_ms
+                    local_sample.vpn_active = True
+                    local_sample.vpn_home_box_reachable = True
+                    local_sample.vpn_source_mode = "local"
+                    local_sample.network_mode = NETWORK_MODE_VPN
+                    local_sample.has_alt_sample = True
+                    local_sample.alt_download_bps = home_down
+                    local_sample.alt_upload_bps = home_up
+                    local_sample.alt_max_download_bps = home_max_down
+                    local_sample.alt_max_upload_bps = home_max_up
+                    local_sample.alt_is_local_fallback = False
+                    sample = local_sample
+                elif home_reachable:
+                    sample.vpn_active = True
+                    sample.vpn_home_box_reachable = True
+                    sample.vpn_source_mode = "vpn"
+                    if not pc_overlay_polled:
+                        t0 = time.monotonic()
+                        pc_overlay_down, pc_overlay_up, pc_overlay_ok = self.local_traffic.fetch_rates_bps()
+                        dur_local += time.monotonic() - t0
+                    if pc_overlay_ok:
+                        sample.has_alt_sample = True
+                        sample.alt_download_bps = pc_overlay_down
+                        sample.alt_upload_bps = pc_overlay_up
+                        sample.alt_max_download_bps = 0.0
+                        sample.alt_max_upload_bps = 0.0
+                        sample.alt_is_local_fallback = True
+                else:
+                    sample.vpn_active = True
+                    sample.vpn_home_box_reachable = False
+                    sample.vpn_source_mode = "local"
+                    if sample.is_local_fallback and not sample.local_source_kind:
+                        sample.local_source_kind = "pc_adapter"
+
+            line_util = self._compute_line_utilization(sample)
             if sample.box_reachable and not is_foreign and not vpn_active:
                 self._last_home_box_ok_ts = now
                 self._last_box_error = ""
@@ -514,6 +632,8 @@ class PollingWorker(QObject):
         self._last_home_box_ok_ts = -9999.0
         self._last_box_error = ""
         self._box_unreachable = False
+        self._local_gw_unreachable_ip = ""
+        self._last_local_gw_probe_ts = -999.0
         self.upnp.update_target(self.config.fritzbox_host, self.config.upnp_port)
         self.guest_client.update_credentials(
             self.upnp.host,

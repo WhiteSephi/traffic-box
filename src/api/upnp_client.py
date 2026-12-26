@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 import socket
 import sys
@@ -80,6 +81,42 @@ def detect_default_gateway() -> str:
                 pass
 
     return ""
+
+
+_TUNNEL_IFACE_PREFIXES: tuple[str, ...] = (
+    "wg",
+    "tun",
+    "tap",
+    "tailscale",
+    "zt",
+    "nordlynx",
+    "mullvad",
+    "proton",
+    "utun",
+)
+
+
+def detect_physical_default_gateway(proc_route_path: Path | None = None) -> str:
+    """Detect the default IPv4 gateway on a physical (non-VPN/tunnel) interface."""
+    if proc_route_path is not None or sys.platform != "win32":
+        route_file = proc_route_path or Path("/proc/net/route")
+        try:
+            with open(route_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    fields = line.strip().split()
+                    if len(fields) < 3 or fields[1] != "00000000":
+                        continue
+                    iface = fields[0].lower()
+                    if iface == "lo" or iface.startswith(_TUNNEL_IFACE_PREFIXES):
+                        continue
+                    gw_hex = fields[2]
+                    octets = [str(int(gw_hex[i : i + 2], 16)) for i in (6, 4, 2, 0)]
+                    gw_ip = ".".join(octets)
+                    if gw_ip != "0.0.0.0":
+                        return gw_ip
+        except Exception:
+            pass
+    return detect_default_gateway()
 
 
 def resolve_fritzbox_host(host: str) -> str:

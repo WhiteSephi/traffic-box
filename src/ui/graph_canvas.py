@@ -52,6 +52,119 @@ class SplitTrafficGraphWidget(QWidget):
         self._max_down_bps: float = (self.config.manual_download_mbps * 1_000_000.0) / 8.0
         self._max_up_bps: float = (self.config.manual_upload_mbps * 1_000_000.0) / 8.0
         self._is_local_fallback: bool = False
+        self._active_channel: str = "vpn"
+        self._channel_buffers: dict[str, dict[str, object]] = {
+            "vpn": self._new_channel_buffer(max_len),
+            "local": self._new_channel_buffer(max_len),
+        }
+
+    def _new_channel_buffer(self, max_len: int) -> dict[str, object]:
+        """Create an empty ring-buffer bundle for a parallel traffic source channel."""
+        return {
+            "down": deque([0.0] * max_len, maxlen=max_len),
+            "up": deque([0.0] * max_len, maxlen=max_len),
+            "guest_down": deque([0.0] * max_len, maxlen=max_len),
+            "guest_up": deque([0.0] * max_len, maxlen=max_len),
+            "pc_down": deque([0.0] * max_len, maxlen=max_len),
+            "pc_up": deque([0.0] * max_len, maxlen=max_len),
+            "max_down_bps": (self.config.manual_download_mbps * 1_000_000.0) / 8.0,
+            "max_up_bps": (self.config.manual_upload_mbps * 1_000_000.0) / 8.0,
+            "is_local_fallback": False,
+        }
+
+    @property
+    def active_channel(self) -> str:
+        """Return the currently displayed traffic source channel ('vpn' or 'local')."""
+        return self._active_channel
+
+    def set_active_channel(self, channel: str) -> None:
+        """Switch the displayed graph ring-buffer between parallel source channels."""
+        target = "local" if channel == "local" else "vpn"
+        if target == self._active_channel:
+            return
+
+        target_len = max(15, self.config.history_seconds)
+        # Save currently active series into its channel slot
+        self._channel_buffers[self._active_channel] = {
+            "down": self._down_history,
+            "up": self._up_history,
+            "guest_down": self._guest_down_history,
+            "guest_up": self._guest_up_history,
+            "pc_down": self._pc_down_history,
+            "pc_up": self._pc_up_history,
+            "max_down_bps": self._max_down_bps,
+            "max_up_bps": self._max_up_bps,
+            "is_local_fallback": self._is_local_fallback,
+        }
+
+        buf = self._channel_buffers.get(target) or self._new_channel_buffer(target_len)
+        self._down_history = deque(buf["down"], maxlen=target_len)  # type: ignore[arg-type]
+        self._up_history = deque(buf["up"], maxlen=target_len)  # type: ignore[arg-type]
+        self._guest_down_history = deque(buf["guest_down"], maxlen=target_len)  # type: ignore[arg-type]
+        self._guest_up_history = deque(buf["guest_up"], maxlen=target_len)  # type: ignore[arg-type]
+        self._pc_down_history = deque(buf["pc_down"], maxlen=target_len)  # type: ignore[arg-type]
+        self._pc_up_history = deque(buf["pc_up"], maxlen=target_len)  # type: ignore[arg-type]
+        self._max_down_bps = float(buf["max_down_bps"])  # type: ignore[arg-type]
+        self._max_up_bps = float(buf["max_up_bps"])  # type: ignore[arg-type]
+        self._is_local_fallback = bool(buf["is_local_fallback"])
+        self._active_channel = target
+        self.update()
+
+    def push_background_channel_sample(
+        self,
+        channel: str,
+        down_bps: float,
+        up_bps: float,
+        link_max_down_bps: float = 0.0,
+        link_max_up_bps: float = 0.0,
+        is_local_fallback: bool = True,
+    ) -> None:
+        """Append a sample to an inactive channel ring-buffer without repainting."""
+        target = "local" if channel == "local" else "vpn"
+        if target == self._active_channel:
+            return
+        target_len = max(15, self.config.history_seconds)
+        buf = self._channel_buffers.get(target)
+        if buf is None:
+            buf = self._new_channel_buffer(target_len)
+            self._channel_buffers[target] = buf
+
+        down_dq: deque[float] = buf["down"]  # type: ignore[assignment]
+        up_dq: deque[float] = buf["up"]  # type: ignore[assignment]
+        g_down_dq: deque[float] = buf["guest_down"]  # type: ignore[assignment]
+        g_up_dq: deque[float] = buf["guest_up"]  # type: ignore[assignment]
+        pc_down_dq: deque[float] = buf["pc_down"]  # type: ignore[assignment]
+        pc_up_dq: deque[float] = buf["pc_up"]  # type: ignore[assignment]
+
+        if down_dq.maxlen != target_len:
+            down_dq = deque(down_dq, maxlen=target_len)
+            up_dq = deque(up_dq, maxlen=target_len)
+            g_down_dq = deque(g_down_dq, maxlen=target_len)
+            g_up_dq = deque(g_up_dq, maxlen=target_len)
+            pc_down_dq = deque(pc_down_dq, maxlen=target_len)
+            pc_up_dq = deque(pc_up_dq, maxlen=target_len)
+            buf["down"] = down_dq
+            buf["up"] = up_dq
+            buf["guest_down"] = g_down_dq
+            buf["guest_up"] = g_up_dq
+            buf["pc_down"] = pc_down_dq
+            buf["pc_up"] = pc_up_dq
+
+        down_dq.append(max(0.0, down_bps))
+        up_dq.append(max(0.0, up_bps))
+        g_down_dq.append(0.0)
+        g_up_dq.append(0.0)
+        pc_down_dq.append(0.0)
+        pc_up_dq.append(0.0)
+        buf["is_local_fallback"] = bool(is_local_fallback)
+        if self.config.auto_link_scale and link_max_down_bps > 0:
+            buf["max_down_bps"] = link_max_down_bps
+        else:
+            buf["max_down_bps"] = max(1024.0, (self.config.manual_download_mbps * 1_000_000.0) / 8.0)
+        if self.config.auto_link_scale and link_max_up_bps > 0:
+            buf["max_up_bps"] = link_max_up_bps
+        else:
+            buf["max_up_bps"] = max(1024.0, (self.config.manual_upload_mbps * 1_000_000.0) / 8.0)
 
     @property
     def current_ceiling_down_bps(self) -> float:
